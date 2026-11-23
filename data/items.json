@@ -1,0 +1,97 @@
+{
+  "items": {
+    "CaCO3": {
+      "name": "Calcário triturado",
+      "formula": "CaCO3",
+      "class": "base",
+      "description": "Carbonato de cálcio raspado de escombros de concreto."
+    },
+    "NaHCO3": {
+      "name": "Bicarbonato de sódio",
+      "formula": "NaHCO3",
+      "class": "base",
+      "description": "Antiácido de farmácia; neutraliza ácidos liberando CO2."
+    },
+    "HCl": {
+      "name": "Ácido clorídrico",
+      "formula": "HCl",
+      "class": "acido",
+      "description": "Ácido muriático de produtos de limpeza."
+    },
+    "H2SO4": {
+      "name": "Ácido sulfúrico diluído",
+      "formula": "H2SO4",
+      "class": "acido",
+      "description": "Eletrólito drenado de baterias automotivas."
+    },
+    "C2H5OH": {
+      "name": "Etanol",
+      "formula": "C2H5OH",
+      "class": "organico",
+      "description": "Álcool 70% de prateleiras de farmácia."
+    },
+    "H2O2": {
+      "name": "Peróxido de hidrogênio",
+      "formula": "H2O2",
+      "class": "oxidante",
+      "description": "Água oxigenada; antisséptico oxidante."
+    },
+    "extrato_vegetal": {
+      "name": "Extrato vegetal",
+      "formula": "Extrato",
+      "class": "organico",
+      "description": "Gel de babosa (Aloe vera), cicatrizante."
+    },
+    "sucata": {
+      "name": "Sucata de ferro oxidada",
+      "formula": "Fe/Fe2O3",
+      "class": "material",
+      "description": "Chapas de aço cobertas de ferrugem."
+    },
+    "macarico": {
+      "name": "Maçarico portátil",
+      "formula": "Maçarico",
+      "class": "utensilio",
+      "tool": true,
+      "description": "Fonte de calor a butano. Utensílio: não é consumido."
+    }
+  },
+
+  "sources": {
+    "escombros": {
+      "name": "Escombros de concreto",
+      "context": "ruinas",
+      "gives": {"CaCO3": 2}
+    },
+    "bancada_farmacia": {
+      "name": "Bancada de farmácia",
+      "context": "farmacia",
+      "gives": {"C2H5OH": 1, "H2O2": 1, "NaHCO3": 4}
+    },
+    "produtos_limpeza": {
+      "name": "Produtos de limpeza",
+      "context": "farmacia",
+      "gives": {"HCl": 3}
+    },
+    "bateria": {
+      "name": "Bateria automotiva",
+      "context": "carro",
+      "gives": {"H2SO4": 3}
+    },
+    "babosa": {
+      "name": "Babosa",
+      "context": "floresta",
+      "gives": {"extrato_vegetal": 1}
+    },
+    "sucata_metalica": {
+      "name": "Sucata metálica",
+      "context": "industrial",
+      "gives": {"sucata": 1}
+    },
+    "caixa_ferramentas": {
+      "name": "Caixa de ferramentas",
+      "context": "industrial",
+      "gives": {"macarico": 1}
+    }
+  }
+}

@@ -4,6 +4,8 @@ Etapa 1: janela adaptativa, movimento com posturas, pulo, colisão
 deslizante e câmera suave numa sala de testes estática.
 Etapa 2: pisos com acústica (anéis sonoros), vida/armadura com HUD,
 armadilhas de urso e nuvens tóxicas.
+Etapa 3: coleta contextual (E), inventário, painel de síntese (Tab/Q) e
+barreiras químicas (poça de H2SO4, grade oxidada).
 """
 import sys
 
@@ -11,12 +13,17 @@ import pygame
 
 import config
 from src.core.asset_manager import AssetManager
-from src.core.game_state import GameState, GameStateManager
+from src.core.game_state import SIMULATED_STATES, GameState, GameStateManager
+from src.entities.interactables import ChemicalBarrier, CollectionPoint, find_interaction_target
 from src.entities.player import Player, PlayerControls
 from src.systems.acoustics import AcousticsSystem
+from src.systems.chemistry import ChemistryEngine, Inventory
 from src.ui.hud import HUD
 from src.world.camera import Camera
 from src.world.test_room import TestRoom
+
+NUMBER_KEYS = [pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5,
+               pygame.K_6, pygame.K_7, pygame.K_8, pygame.K_9]
 
 
 def enable_windows_dpi_awareness() -> None:
@@ -100,6 +107,7 @@ class Game:
         self.clock = pygame.time.Clock()
         self.assets = AssetManager()
         self.hud = HUD(self.assets)
+        self.chemistry = ChemistryEngine()  # carrega e valida items.json/recipes.json
 
         self.running = True
         self.show_debug = False
@@ -109,11 +117,14 @@ class Game:
     def reset_run(self) -> None:
         """(Re)cria tudo o que pertence a uma partida."""
         self.state = GameStateManager(GameState.PLAYING)
-        self.world = TestRoom()
+        self.world = TestRoom(items=self.chemistry.items)
         self.player = Player(self.world.spawn)
+        self.inventory = Inventory(self.chemistry.items)
         self.acoustics = AcousticsSystem()
         self.camera = Camera(config.VIRTUAL_WIDTH, config.VIRTUAL_HEIGHT, self.world.bounds)
         self.camera.snap_to(self.player.pos)
+        self.interaction_target = None
+        self.hud.messages.clear()
 
     # ------------------------------------------------------------------
     # Loop principal
@@ -122,7 +133,7 @@ class Game:
         while self.running:
             dt = min(self.clock.tick(config.FPS) / 1000.0, config.MAX_DT)
             self.handle_events()
-            if self.state.is_state(GameState.PLAYING):
+            if self.state.current in SIMULATED_STATES:
                 self.update(dt)
             self.draw()
             self.display.present()
@@ -134,16 +145,41 @@ class Game:
             if event.type == pygame.QUIT:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
-                if event.key == config.KEY_QUIT:
-                    self.running = False
-                elif event.key == config.KEY_JUMP:
-                    self.jump_pressed = True
-                elif event.key == config.KEY_FULLSCREEN:
-                    self.display.toggle_fullscreen()
-                elif event.key == config.KEY_RESTART and self.state.is_state(GameState.GAMEOVER):
-                    self.reset_run()
-                elif config.DEBUG_MODE:
-                    self.handle_debug_key(event.key)
+                self.handle_key(event.key)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self.handle_click(self.display.window_to_virtual(event.pos))
+
+    def handle_key(self, key) -> None:
+        crafting = self.state.is_state(GameState.CRAFTING)
+        if key == config.KEY_QUIT:
+            if crafting:
+                self.state.change(GameState.PLAYING)  # Esc fecha o painel primeiro
+            else:
+                self.running = False
+        elif key == config.KEY_FULLSCREEN:
+            self.display.toggle_fullscreen()
+        elif self.state.is_state(GameState.GAMEOVER):
+            if key == config.KEY_RESTART:
+                self.reset_run()
+        elif key == config.KEY_JUMP:
+            self.jump_pressed = True
+        elif key in config.KEYS_INTERACT:
+            self.interact()
+        elif key in config.KEYS_CRAFT_PANEL:
+            self.state.change(GameState.PLAYING if crafting else GameState.CRAFTING)
+        elif crafting and key in NUMBER_KEYS:
+            self.craft_ready_recipe(NUMBER_KEYS.index(key))
+        elif config.DEBUG_MODE:
+            self.handle_debug_key(key)
+
+    def handle_click(self, point) -> None:
+        if self.state.is_state(GameState.CRAFTING):
+            recipe = self.hud.recipe_at(point)
+            if recipe is not None:
+                self.perform_recipe(recipe)
+                return
+        if self.state.current in SIMULATED_STATES:
+            self.interact()
 
     def handle_debug_key(self, key) -> None:
         if key == config.KEY_DEBUG:
@@ -153,6 +189,48 @@ class Game:
         elif key == config.KEY_DEBUG_HEAL:
             self.player.heal(1)
 
+    # ------------------------------------------------------------------
+    # Interação, coleta e síntese
+    # ------------------------------------------------------------------
+    def interact(self) -> None:
+        target = find_interaction_target(self.player, self.world.interactables)
+        if isinstance(target, CollectionPoint):
+            self.collect(target)
+        elif isinstance(target, ChemicalBarrier):
+            recipe, need = self.chemistry.best_recipe_for(target, self.player, self.inventory)
+            if recipe is None:
+                self.hud.push_message(need, config.COLOR_UI_BAD)
+            else:
+                self.perform_recipe(recipe, target)
+
+    def collect(self, point: CollectionPoint) -> None:
+        gained = point.collect(self.inventory)
+        if not gained:
+            self.hud.push_message(f"{point.name}: nada de novo para levar", config.COLOR_UI_MUTED)
+            return
+        items = self.chemistry.items
+        listed = ", ".join(f"+{qty} {items.formula(i)}" for i, qty in gained.items())
+        self.hud.push_message(f"{point.name}: {listed}", config.COLOR_UI_OK)
+
+    def craft_ready_recipe(self, index: int) -> None:
+        ready, _ = self.hud.crafting_lists(self.chemistry, self.player, self.inventory, self.interaction_target)
+        if index < len(ready):
+            recipe, _, target = ready[index]
+            self.perform_recipe(recipe, target)
+
+    def perform_recipe(self, recipe, target=None) -> None:
+        if recipe.is_application and target is None:
+            target = self.interaction_target
+        check = self.chemistry.check(recipe, self.player, self.inventory, target)
+        if not check.ok:
+            self.hud.push_message(check.reason, config.COLOR_UI_BAD)
+            return
+        message = self.chemistry.perform(recipe, self.player, self.inventory, self.acoustics, target)
+        self.hud.push_message(message, config.COLOR_UI_HIGHLIGHT)
+
+    # ------------------------------------------------------------------
+    # Atualização e desenho
+    # ------------------------------------------------------------------
     def read_controls(self) -> PlayerControls:
         keys = pygame.key.get_pressed()
 
@@ -178,7 +256,9 @@ class Game:
             obj.update(dt, self.player, self.acoustics)
         self.acoustics.track_player(self.player, self.world)
         self.acoustics.update(dt)
+        self.hud.update(dt)
         self.camera.update(dt, self.player.pos)
+        self.interaction_target = find_interaction_target(self.player, self.world.interactables)
         if self.player.is_dead:
             self.state.change(GameState.GAMEOVER)
 
@@ -187,11 +267,14 @@ class Game:
         self.assets.draw_floor(canvas, self.camera, self.world)
         self.assets.draw_interactables(canvas, self.camera, self.world, self.show_debug)
         self.assets.draw_world(canvas, self.camera, self.world)
+        self.assets.draw_structures(canvas, self.camera, self.world)
         self.assets.draw_sound_events(canvas, self.camera, self.acoustics.events)
         self.assets.draw_player(canvas, self.camera, self.player)
         self.assets.draw_toxic_clouds(canvas, self.camera, self.world)
-        self.hud.draw(canvas, self.player)
-        if self.show_debug:
+
+        crafting = self.state.is_state(GameState.CRAFTING)
+        self.hud.draw(canvas, self.player, self.inventory, self.chemistry, self.interaction_target, crafting)
+        if self.show_debug and not crafting:
             self.assets.draw_debug(canvas, self.camera, self.world, self.player, self.debug_lines(), top=HUD.BOTTOM)
         if self.state.is_state(GameState.GAMEOVER):
             self.assets.draw_game_over(canvas)
@@ -212,7 +295,7 @@ class Game:
             lines.append(f"ultimo som: {last.source}{origin}  R = {last.radius:.0f} px")
         lines += [
             "WASD/setas mover | Shift correr | Ctrl/C esgueirar | Espaco pular",
-            "F3 depuracao | F5 +armadura | F6 +vida | F11 tela cheia | Esc sair",
+            "E/clique interagir | Tab/Q sintese | F5 +armadura | F6 +vida | F11 tela cheia",
         ]
         return lines
 

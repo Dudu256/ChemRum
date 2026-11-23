@@ -2,18 +2,25 @@
 
 Será substituída pelo gerador de setores (chunk_gen.py) na Etapa 6. A
 interface pública (bounds, spawn, resolve_circle, visible_tiles, floor_at,
-interactables) é a mesma que o gerador de setores deverá oferecer.
+movement_factor_at, interactables) é a mesma que o gerador de setores
+deverá oferecer.
 
 Legenda do mapa:
     #  parede (bloqueia sempre)
     o  obstáculo baixo (bloqueia andando; pode ser pulado com Espaço)
     .  chão livre
     P  posição inicial do jogador
+
+Cadeia de desafios da Etapa 3 (mini tool-gating):
+    escombros (CaCO3) ou bancada (NaHCO3) -> neutraliza a poça de H2SO4
+    -> farmácia com produtos de limpeza (HCl) -> dissolve a grade oxidada
+    -> sucata + maçarico -> decapagem com H2SO4 da bateria = +1 armadura
 """
 import pygame
 
 import config
-from src.entities.interactables import BearTrap, ToxicCloud
+from src.entities.interactables import AcidPuddle, BearTrap, CollectionPoint, RustedGrate, ToxicCloud
+from src.systems.chemistry import ItemDatabase
 from src.world.collision import circle_rect_push, resolve_circle_vs_rects
 
 WALL = "#"
@@ -23,12 +30,12 @@ SPAWN = "P"
 
 ROOM_LAYOUT = [
     "########################################",
-    "#......................#...............#",
-    "#..P...................#...............#",
-    "#......................#....######.....#",
-    "#.....####.............#....#....#.....#",
-    "#.....####.............#....#....#.....#",
-    "#................................#.....#",
+    "#......................#......#........#",
+    "#..P...................#......#........#",
+    "#......................#......#........#",
+    "#.....####.............#......#........#",
+    "#.....####.............#......####.#####",
+    "#......................................#",
     "#......................................#",
     "#.............#........#...............#",
     "#.............#........#.....#.........#",
@@ -40,13 +47,13 @@ ROOM_LAYOUT = [
     "#......................................#",
     "#oooooooooooooooooooooooooooooooooooooo#",
     "#......................................#",
-    "#...##.....##.....##.....##.....##.....#",
+    "#...##.....##.....##.....##............#",
     "#......................................#",
-    "#......................................#",
-    "#.....#########............#.....#.....#",
-    "#.....#.......#............#.....#.....#",
-    "#.............#..................#.....#",
-    "#......................................#",
+    "#..............................#########",
+    "#.....#########..........#######.......#",
+    "#.....#.......#........................#",
+    "#.............#..........#######.......#",
+    "#..............................#.......#",
     "########################################",
 ]
 
@@ -56,18 +63,38 @@ FLOOR_ZONES = [
     ("dirt", 1, 1, 11, 7),       # área inicial: terra batida
     ("grass", 12, 1, 11, 7),     # grama alta (com armadilhas escondidas)
     ("metal", 12, 8, 11, 8),     # chapas metálicas
-    ("metal", 24, 14, 15, 2),    # faixa de chapas na sala da direita
+    ("metal", 24, 14, 15, 2),    # faixa de chapas na área da direita
+    ("metal", 31, 1, 8, 4),      # depósito trancado pela grade
     ("grass", 1, 17, 38, 8),     # área de baixo: grama alta
     ("dirt", 1, 19, 38, 2),      # trilha de terra cortando a grama
+    ("concrete", 25, 21, 14, 4), # corredor da poça e farmácia
 ]
 
 # Perigos (centro em tiles; podem ter frações).
 BEAR_TRAPS = [(16.5, 3.5), (20.5, 6.5), (8.5, 22.5), (22.5, 23.5), (30.5, 17.5)]
-TOXIC_CLOUDS = [((31.0, 5.0), 70), ((5.5, 13.5), 55)]  # (centro, raio em px)
+TOXIC_CLOUDS = [((5.5, 13.5), 55), ((35.5, 11.5), 60)]  # (centro, raio em px)
+
+# Pontos de coleta contextuais (id da fonte em items.json, centro em tiles).
+COLLECTION_POINTS = [
+    ("escombros", (8.5, 2.5)),
+    ("escombros", (4.5, 10.5)),
+    ("babosa", (13.5, 5.5)),
+    ("babosa", (5.5, 23.5)),
+    ("bateria", (20.5, 9.5)),
+    ("bancada_farmacia", (36.5, 7.5)),
+    ("produtos_limpeza", (34.5, 21.5)),   # dentro da farmácia (atrás da poça)
+    ("produtos_limpeza", (36.5, 23.5)),
+    ("sucata_metalica", (32.5, 2.5)),     # dentro do depósito (atrás da grade)
+    ("caixa_ferramentas", (37.5, 2.5)),
+]
+
+# Barreiras químicas: (centro em tiles, raio px, mols de H2SO4) e (tile, mols de Fe2O3).
+ACID_PUDDLES = [((28.5, 22.5), 80, 2)]
+RUSTED_GRATES = [((34, 5), 1)]
 
 
 class TestRoom:
-    def __init__(self, layout=ROOM_LAYOUT, floor_zones=FLOOR_ZONES):
+    def __init__(self, layout=ROOM_LAYOUT, floor_zones=FLOOR_ZONES, items: ItemDatabase = None):
         widths = {len(row) for row in layout}
         if len(widths) != 1:
             raise ValueError("Todas as linhas do mapa precisam ter o mesmo tamanho")
@@ -99,9 +126,24 @@ class TestRoom:
                 for c in range(col, min(col + width, self.cols)):
                     self.floor[r][c] = material
 
+        self.interactables = self._build_interactables(items or ItemDatabase())
+
+    def _build_interactables(self, items: ItemDatabase) -> list:
         size = self.tile_size
-        self.interactables = [BearTrap((x * size, y * size)) for x, y in BEAR_TRAPS]
-        self.interactables += [ToxicCloud((x * size, y * size), r) for (x, y), r in TOXIC_CLOUDS]
+        objects = []
+        for x, y in BEAR_TRAPS:
+            objects.append(BearTrap((x * size, y * size)))
+        for (x, y), radius in TOXIC_CLOUDS:
+            objects.append(ToxicCloud((x * size, y * size), radius))
+        for source_id, (x, y) in COLLECTION_POINTS:
+            source = items.source(source_id)
+            main_item = next(iter(source["gives"]))
+            objects.append(CollectionPoint((x * size, y * size), source_id, source, items.item_class(main_item)))
+        for (x, y), radius, mols in ACID_PUDDLES:
+            objects.append(AcidPuddle((x * size, y * size), radius, mols))
+        for (col, row), mols in RUSTED_GRATES:
+            objects.append(RustedGrate(self.tile_rect(col, row), mols))
+        return objects
 
     # ------------------------------------------------------------------
     # Pisos
@@ -115,6 +157,10 @@ class TestRoom:
 
     def floor_coefficient_at(self, pos) -> float:
         return config.FLOOR_TYPES[self.floor_at(pos)]["k"]
+
+    def movement_factor_at(self, pos) -> float:
+        """Multiplicador de velocidade imposto pelo cenário (ex.: poça de ácido)."""
+        return min((obj.movement_factor(pos) for obj in self.interactables), default=1.0)
 
     # ------------------------------------------------------------------
     # Consulta de tiles
@@ -147,6 +193,10 @@ class TestRoom:
                 kind = self.tile_at(col, row)
                 if kind == WALL or (include_low and kind == LOW_OBSTACLE):
                     rects.append(self.tile_rect(col, row))
+        for obj in self.interactables:  # grades e (na Etapa 4) portas trancadas
+            blocking = obj.blocking_rect
+            if blocking is not None and blocking.colliderect(area):
+                rects.append(blocking)
         return rects
 
     def circle_collides(self, center: pygame.Vector2, radius: float, include_low: bool = True) -> bool:

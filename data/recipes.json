@@ -1,0 +1,70 @@
+{
+  "_formato": {
+    "type": "synthesis = feita na bancada portátil (efeito no jogador) | application = aplicada num obstáculo do cenário",
+    "reagents": "synthesis: quantidades consumidas | application: quantidades por mol da substância do alvo (o alvo informa quantos mols tem)",
+    "tools": "utensílios exigidos, não consumidos",
+    "effect": "synthesis: heal (corações) e/ou armor (placas)",
+    "sound_radius": "raio do pulso sonoro emitido pela reação (px)"
+  },
+
+  "recipes": [
+    {
+      "id": "neutralizacao_calcario",
+      "name": "Neutralização com calcário",
+      "type": "application",
+      "target": "acid_puddle",
+      "target_name": "Poça de ácido sulfúrico",
+      "equation": "H2SO4 + CaCO3 → CaSO4 + H2O + CO2↑",
+      "principle": "Neutralização ácido-base com liberação de CO2 (efervescência).",
+      "reagents": {"CaCO3": 1},
+      "tools": [],
+      "sound_radius": 300
+    },
+    {
+      "id": "neutralizacao_bicarbonato",
+      "name": "Neutralização com bicarbonato",
+      "type": "application",
+      "target": "acid_puddle",
+      "target_name": "Poça de ácido sulfúrico",
+      "equation": "H2SO4 + 2NaHCO3 → Na2SO4 + 2H2O + 2CO2↑",
+      "principle": "Proporção 1:2 — cada mol de ácido consome dois de bicarbonato.",
+      "reagents": {"NaHCO3": 2},
+      "tools": [],
+      "sound_radius": 300
+    },
+    {
+      "id": "corrosao_grade",
+      "name": "Dissolução da ferrugem",
+      "type": "application",
+      "target": "rusted_grate",
+      "target_name": "Grade de ferro oxidada",
+      "equation": "Fe2O3 + 6HCl → 2FeCl3 + 3H2O",
+      "principle": "O ácido dissolve o óxido que sustenta a grade corroída.",
+      "reagents": {"HCl": 6},
+      "tools": [],
+      "sound_radius": 140
+    },
+    {
+      "id": "antisseptico",
+      "name": "Síntese de antisséptico",
+      "type": "synthesis",
+      "equation": "C2H5OH + H2O2 + extrato → antisséptico",
+      "principle": "Antissepsia e estabilização tópica. Restaura 1 coração.",
+      "reagents": {"C2H5OH": 1, "H2O2": 1, "extrato_vegetal": 1},
+      "tools": [],
+      "effect": {"heal": 1},
+      "sound_radius": 60
+    },
+    {
+      "id": "decapagem",
+      "name": "Decapagem de sucata",
+      "type": "synthesis",
+      "equation": "Fe2O3 + 3H2SO4 → Fe2(SO4)3 + 3H2O",
+      "principle": "Remove a ferrugem e conforma a chapa a quente. +1 placa de armadura.",
+      "reagents": {"sucata": 1, "H2SO4": 3},
+      "tools": ["macarico"],
+      "effect": {"armor": 1},
+      "sound_radius": 160
+    }
+  ]
+}

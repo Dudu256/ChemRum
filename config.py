@@ -4,7 +4,17 @@ Todos os números de balanceamento ficam aqui para que possam ser ajustados
 sem mexer na lógica do jogo. Os valores seguem o GDD (seções 6 e 7) e o
 Roteiro de Implantação (Etapa 1).
 """
+from pathlib import Path
+
 import pygame
+
+# ---------------------------------------------------------------------------
+# Caminhos
+# ---------------------------------------------------------------------------
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+ITEMS_FILE = DATA_DIR / "items.json"
+RECIPES_FILE = DATA_DIR / "recipes.json"
 
 # ---------------------------------------------------------------------------
 # Janela e resolução lógica (GDD §6 — Resolução Adaptativa)
@@ -90,6 +100,18 @@ TOXIC_CLOUD_MAX_RADIUS = 80
 TOXIC_DAMAGE = 0.5                # dano químico leve: ignora armadura
 
 # ---------------------------------------------------------------------------
+# Química, coleta e barreiras (GDD §2 e Roteiro Etapa 3)
+# ---------------------------------------------------------------------------
+REAGENT_RADIUS = 12               # hexágono dos pontos de coleta (GDD §6)
+INTERACT_RANGE = 28               # px entre a borda do jogador e a do objeto
+ACID_DAMAGE = 1.0                 # piso corrosivo: dano químico por tick de i-frames
+ACID_SLOW = 0.5                   # multiplicador de velocidade dentro da poça
+EFFERVESCENCE_TIME = 1.5          # s de borbulhamento ao neutralizar
+CORROSION_TIME = 3.0              # s até a grade ceder ("após alguns segundos")
+MESSAGE_DURATION = 2.8            # s que um aviso fica na tela
+MAX_MESSAGES = 3
+
+# ---------------------------------------------------------------------------
 # Câmera
 # ---------------------------------------------------------------------------
 CAMERA_SMOOTHING = 8.0  # quanto maior, mais rápido a câmera alcança o jogador
@@ -118,6 +140,26 @@ COLOR_ARMOR = (175, 185, 200)
 COLOR_ARMOR_EMPTY = (50, 55, 62)
 COLOR_ICON_OUTLINE = (15, 15, 18)
 COLOR_GAMEOVER_TEXT = (230, 70, 70)
+# Hexágonos de reagentes por classe (GDD §6: Ciano / Âmbar)
+REAGENT_CLASS_COLORS = {
+    "acido": (255, 176, 40),       # âmbar
+    "oxidante": (255, 176, 40),
+    "base": (60, 220, 230),        # ciano
+    "organico": (60, 220, 230),
+    "material": (165, 160, 150),
+    "utensilio": (235, 235, 235),
+}
+COLOR_ACID_NEUTRALIZED = (205, 205, 195)   # resíduo de CaSO4
+COLOR_RUST = (150, 82, 44)
+COLOR_RUST_DARK = (90, 50, 30)
+COLOR_FECL3 = (200, 170, 60)               # escorrido amarelado de FeCl3
+COLOR_UI_PANEL = (18, 22, 26, 225)
+COLOR_UI_BORDER = (80, 140, 150)
+COLOR_UI_TEXT = (225, 230, 235)
+COLOR_UI_MUTED = (130, 138, 145)
+COLOR_UI_OK = (110, 220, 120)
+COLOR_UI_BAD = (235, 100, 90)
+COLOR_UI_HIGHLIGHT = (255, 210, 90)
 COLOR_DEBUG = (255, 70, 70)
 COLOR_DEBUG_NEAR = (255, 200, 60)
 COLOR_DEBUG_TEXT = (230, 230, 230)
@@ -136,6 +178,8 @@ KEY_DEBUG = pygame.K_F3
 KEY_FULLSCREEN = pygame.K_F11
 KEY_QUIT = pygame.K_ESCAPE  # provisório: vira o Menu de Pausa na Etapa 7
 KEY_RESTART = pygame.K_r    # reinicia após Game Over
+KEYS_INTERACT = (pygame.K_e,)                  # + clique esquerdo
+KEYS_CRAFT_PANEL = (pygame.K_TAB, pygame.K_q)  # painel rápido de síntese
 
 # Teclas de teste (somente com DEBUG_MODE = True)
 KEY_DEBUG_ADD_ARMOR = pygame.K_F5

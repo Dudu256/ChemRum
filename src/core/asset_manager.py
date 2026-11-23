@@ -10,7 +10,9 @@ import random
 import pygame
 
 import config
-from src.entities.interactables import BearTrap, ToxicCloud
+from src.entities.interactables import (
+    ACTIVE, DONE, AcidPuddle, BearTrap, CollectionPoint, RustedGrate, ToxicCloud,
+)
 from src.entities.player import Posture
 from src.world.test_room import LOW_OBSTACLE, WALL
 
@@ -28,6 +30,13 @@ class AssetManager:
         self.debug_font = pygame.font.SysFont("consolas", 15)
         self.big_font = pygame.font.SysFont("consolas", 64, bold=True)
         self.medium_font = pygame.font.SysFont("consolas", 22)
+        # Consolas tem subscritos (H₂SO₄) e setas (→ ↑) usados nas equações.
+        self.fonts = {
+            "small": pygame.font.SysFont("consolas", 14),
+            "normal": pygame.font.SysFont("consolas", 16),
+            "bold": pygame.font.SysFont("consolas", 17, bold=True),
+            "title": pygame.font.SysFont("consolas", 20, bold=True),
+        }
         self._shadow_cache = {}
         self._floor_cache = {}
         self._cloud_phases = {}
@@ -107,12 +116,104 @@ class AssetManager:
         return self._overlay
 
     def draw_interactables(self, surface, camera, world, debug: bool) -> None:
+        """Objetos no nível do chão (desenhados antes das paredes)."""
         view = camera.view_rect.inflate(200, 200)
-        for obj in world.interactables:
-            if not view.collidepoint(obj.pos):
-                continue
+        nearby = [obj for obj in world.interactables if view.collidepoint(obj.pos)]
+        puddles = [obj for obj in nearby if isinstance(obj, AcidPuddle)]
+        if puddles:
+            overlay = self._overlay_surface(surface.get_size())
+            for puddle in puddles:
+                self._draw_acid_puddle(overlay, camera, puddle)
+            surface.blit(overlay, (0, 0))
+        for obj in nearby:
             if isinstance(obj, BearTrap):
                 self._draw_bear_trap(surface, camera, world, obj, debug)
+            elif isinstance(obj, CollectionPoint) and not obj.collected:
+                self.draw_hexagon(surface, camera.world_to_screen(obj.pos), obj.radius, obj.display_class)
+
+    def draw_structures(self, surface, camera, world) -> None:
+        """Estruturas sólidas dinâmicas (grades), desenhadas sobre as paredes."""
+        view = camera.view_rect.inflate(100, 100)
+        for obj in world.interactables:
+            if isinstance(obj, RustedGrate) and obj.state != DONE and view.colliderect(obj.rect):
+                self._draw_grate(surface, camera, obj)
+
+    # ------------------------------------------------------------------
+    # Reagentes (hexágono com borda, cor por classe — GDD §6)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _hexagon_points(center, radius: float):
+        return [
+            (center[0] + math.cos(math.radians(60 * i - 30)) * radius,
+             center[1] + math.sin(math.radians(60 * i - 30)) * radius)
+            for i in range(6)
+        ]
+
+    def draw_hexagon(self, surface, center, radius: float, item_class: str) -> None:
+        color = config.REAGENT_CLASS_COLORS[item_class]
+        points = self._hexagon_points(center, radius)
+        pygame.draw.polygon(surface, _shade(color, 0.45), points)
+        pygame.draw.polygon(surface, color, points, 2)
+        pygame.draw.circle(surface, color, (round(center[0]), round(center[1])), max(2, round(radius * 0.25)))
+
+    # ------------------------------------------------------------------
+    # Barreiras químicas
+    # ------------------------------------------------------------------
+    def _blob_outline(self, seed, center, radius: float, time: float, wobble: float, vertices: int = 18):
+        """Polígono irregular e ondulante (gás, poças)."""
+        if seed not in self._cloud_phases:
+            rng = random.Random(seed * 7919)
+            self._cloud_phases[seed] = [(rng.uniform(0, math.tau), rng.uniform(0.8, 1.6)) for _ in range(vertices)]
+        points = []
+        phases = self._cloud_phases[seed]
+        for i, (phase, speed) in enumerate(phases):
+            angle = math.tau * i / len(phases)
+            r = radius * (1 - wobble + wobble * math.sin(time * speed + phase))
+            points.append((center.x + math.cos(angle) * r, center.y + math.sin(angle) * r))
+        return points
+
+    def _draw_acid_puddle(self, overlay, camera, puddle) -> None:
+        points = [camera.world_to_screen(p) for p in self._blob_outline(puddle.seed, puddle.pos, puddle.radius, puddle.time * 0.4, 0.06)]
+        if puddle.state == ACTIVE:
+            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 110), points)
+            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 200), points, 2)
+            self._draw_bubbles(overlay, camera, puddle, count=6, color=config.COLOR_TOXIC, alpha=150, rise=4)
+            return
+        # Reagindo: o verde dá lugar ao branco do CaSO4 enquanto o CO2 borbulha.
+        t = puddle.reaction_progress
+        color = _blend(config.COLOR_TOXIC, config.COLOR_ACID_NEUTRALIZED, t)
+        pygame.draw.polygon(overlay, (*color, round(110 - 60 * t)), points)
+        pygame.draw.polygon(overlay, (*color, round(200 - 120 * t)), points, 2)
+        if puddle.state != DONE:
+            self._draw_bubbles(overlay, camera, puddle, count=40, color=(240, 250, 240), alpha=230, rise=18)
+
+    def _draw_bubbles(self, overlay, camera, puddle, count: int, color, alpha: int, rise: float) -> None:
+        rng = random.Random(puddle.seed)
+        for _ in range(count):
+            angle = rng.uniform(0, math.tau)
+            dist = math.sqrt(rng.random()) * puddle.radius * 0.85
+            cycle = (puddle.time * rng.uniform(0.8, 1.6) + rng.random()) % 1.0
+            x = puddle.pos.x + math.cos(angle) * dist
+            y = puddle.pos.y + math.sin(angle) * dist - cycle * rise
+            size = 2 + round(3 * math.sin(cycle * math.pi))
+            pygame.draw.circle(overlay, (*color, round(alpha * (1 - cycle))), camera.world_to_screen((x, y)), size, 1)
+
+    def _draw_grate(self, surface, camera, grate) -> None:
+        rect = camera.rect_to_screen(grate.rect)
+        t = grate.reaction_progress
+        bar_color = _blend(config.COLOR_RUST, config.COLOR_FECL3, t)
+        thickness = max(1, round(6 * (1 - t)))
+        pygame.draw.rect(surface, config.COLOR_RUST_DARK, (rect.left, rect.top + 6, rect.width, 5))
+        pygame.draw.rect(surface, config.COLOR_RUST_DARK, (rect.left, rect.bottom - 11, rect.width, 5))
+        for i in range(5):
+            x = rect.left + 4 + i * (rect.width - 8) // 4
+            pygame.draw.line(surface, bar_color, (x, rect.top), (x, rect.bottom), thickness)
+        if grate.state != ACTIVE:
+            # Escorrido amarelado de FeCl3 descendo pelas barras.
+            drip = round(rect.height * t)
+            for i in range(5):
+                x = rect.left + 4 + i * (rect.width - 8) // 4
+                pygame.draw.line(surface, config.COLOR_FECL3, (x + 1, rect.top), (x + 1, rect.top + drip), 2)
 
     def draw_toxic_clouds(self, surface, camera, world) -> None:
         """Desenhadas depois do jogador: o gás fica "por cima" de quem está dentro."""
@@ -123,23 +224,12 @@ class AssetManager:
             return
         overlay = self._overlay_surface(surface.get_size())
         for cloud in clouds:
-            points = [camera.world_to_screen(p) for p in self._cloud_outline(cloud)]
+            outline = self._blob_outline(cloud.seed, cloud.pos, cloud.radius * 1.06, cloud.time, 0.14)
+            points = [camera.world_to_screen(p) for p in outline]
             pulse = 0.5 + 0.5 * math.sin(cloud.time * 2.0 + cloud.seed)
             pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, round(55 + 25 * pulse)), points)
             pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 150), points, 2)
         surface.blit(overlay, (0, 0))
-
-    def _cloud_outline(self, cloud, vertices: int = 16):
-        """Polígono irregular e ondulante em volta do raio de dano da nuvem."""
-        if cloud.seed not in self._cloud_phases:
-            rng = random.Random(cloud.seed * 7919)
-            self._cloud_phases[cloud.seed] = [(rng.uniform(0, math.tau), rng.uniform(0.8, 1.6)) for _ in range(vertices)]
-        points = []
-        for i, (phase, speed) in enumerate(self._cloud_phases[cloud.seed]):
-            angle = math.tau * i / vertices
-            r = cloud.radius * (0.92 + 0.14 * math.sin(cloud.time * speed + phase))
-            points.append((cloud.pos.x + math.cos(angle) * r, cloud.pos.y + math.sin(angle) * r))
-        return points
 
     def _draw_bear_trap(self, surface, camera, world, trap, debug: bool) -> None:
         center = camera.world_to_screen(trap.pos)
@@ -265,6 +355,27 @@ class AssetManager:
         surface.blit(full, pos, pygame.Rect(0, 0, width, full.get_height()))
 
     # ------------------------------------------------------------------
+    # Texto e painéis de interface
+    # ------------------------------------------------------------------
+    def text(self, surface, text: str, pos, font: str = "normal", color=config.COLOR_UI_TEXT,
+             anchor: str = "topleft", alpha: int = 255) -> pygame.Rect:
+        label = self.fonts[font].render(text, True, color)
+        if alpha < 255:
+            label.set_alpha(alpha)
+        rect = label.get_rect(**{anchor: pos})
+        surface.blit(label, rect)
+        return rect
+
+    def text_width(self, text: str, font: str = "normal") -> int:
+        return self.fonts[font].size(text)[0]
+
+    def panel(self, surface, rect: pygame.Rect, border=config.COLOR_UI_BORDER) -> None:
+        box = pygame.Surface(rect.size, pygame.SRCALPHA)
+        box.fill(config.COLOR_UI_PANEL)
+        surface.blit(box, rect.topleft)
+        pygame.draw.rect(surface, border, rect, 1, border_radius=4)
+
+    # ------------------------------------------------------------------
     # Telas e depuração
     # ------------------------------------------------------------------
     def draw_game_over(self, surface: pygame.Surface) -> None:
@@ -282,7 +393,7 @@ class AssetManager:
             pygame.draw.rect(surface, config.COLOR_DEBUG_NEAR, camera.rect_to_screen(rect), 1)
         pygame.draw.circle(surface, config.COLOR_DEBUG, camera.world_to_screen(player.pos), player.radius, 1)
         for obj in world.interactables:
-            if isinstance(obj, ToxicCloud):
+            if isinstance(obj, (ToxicCloud, AcidPuddle)):
                 pygame.draw.circle(surface, config.COLOR_DEBUG, camera.world_to_screen(obj.pos), round(obj.radius), 1)
 
         y = top

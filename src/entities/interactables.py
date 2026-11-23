@@ -1,22 +1,62 @@
-"""Objetos do cenário que reagem ao jogador (GDD §3).
+"""Objetos do cenário que reagem ao jogador (GDD §2 e §3).
 
 Etapa 2: armadilha de urso (dano físico) e nuvem tóxica (dano químico).
-Portas trancadas, bancadas e barreiras químicas entram nas Etapas 3 e 4.
+Etapa 3: pontos de coleta contextuais, poça de H2SO4 e grade oxidada.
+Portas com fechadura térmica entram na Etapa 4.
+
+Interface comum (usada pelo mundo, pelo jogo e pelo motor de química):
+    update(dt, player, acoustics)   lógica por quadro
+    interactive / prompt            se aceita a tecla E e o texto exibido
+    edge_distance(point)            distância de um ponto até a borda do objeto
+    blocking_rect                   retângulo sólido (ou None)
+    movement_factor(point)          multiplicador de velocidade no ponto
 """
 import pygame
 
 import config
 from src.entities.player import DamageType
 
+ACTIVE = "ativo"
+REACTING = "reagindo"
+DONE = "concluido"
+
 
 class Interactable:
+    interactive = False
+    prompt = ""
+
     def __init__(self, pos):
         self.pos = pygame.Vector2(pos)
 
     def update(self, dt: float, player, acoustics) -> None:
         pass
 
+    def edge_distance(self, point) -> float:
+        return self.pos.distance_to(point)
 
+    @property
+    def blocking_rect(self):
+        return None
+
+    def movement_factor(self, point) -> float:
+        return 1.0
+
+
+def find_interaction_target(player, interactables, reach: float = config.INTERACT_RANGE):
+    """Objeto interativo mais próximo ao alcance do jogador (ou None)."""
+    best, best_distance = None, float("inf")
+    for obj in interactables:
+        if not obj.interactive:
+            continue
+        distance = obj.edge_distance(player.pos) - player.radius
+        if distance <= reach and distance < best_distance:
+            best, best_distance = obj, distance
+    return best
+
+
+# ----------------------------------------------------------------------
+# Perigos (Etapa 2)
+# ----------------------------------------------------------------------
 class BearTrap(Interactable):
     """Armadilha oculta na vegetação: dispara uma vez ao ser pisada.
 
@@ -67,3 +107,149 @@ class ToxicCloud(Interactable):
         self.time += dt
         if self.contains(player.pos):
             player.take_damage(config.TOXIC_DAMAGE, DamageType.CHEMICAL)
+
+
+# ----------------------------------------------------------------------
+# Coleta contextual (Etapa 3)
+# ----------------------------------------------------------------------
+class CollectionPoint(Interactable):
+    """Ruína que fornece reagentes (escombros, bateria, bancada de farmácia...)."""
+
+    def __init__(self, pos, source_id: str, source: dict, display_class: str):
+        super().__init__(pos)
+        self.source_id = source_id
+        self.name = source["name"]
+        self.context = source["context"]
+        self.gives = dict(source["gives"])
+        self.display_class = display_class  # classe que define a cor do hexágono
+        self.radius = config.REAGENT_RADIUS
+        self.collected = False
+
+    @property
+    def interactive(self) -> bool:
+        return not self.collected
+
+    @property
+    def prompt(self) -> str:
+        return f"Coletar: {self.name}"
+
+    def edge_distance(self, point) -> float:
+        return max(0.0, self.pos.distance_to(point) - self.radius)
+
+    def collect(self, inventory) -> dict:
+        """Transfere o conteúdo para o inventário; devolve o que entrou."""
+        gained = {}
+        for item_id, amount in self.gives.items():
+            added = inventory.add(item_id, amount)
+            if added:
+                gained[item_id] = added
+        self.collected = True
+        return gained
+
+
+# ----------------------------------------------------------------------
+# Barreiras químicas (Etapa 3)
+# ----------------------------------------------------------------------
+class ChemicalBarrier(Interactable):
+    """Base para obstáculos resolvidos por uma reação do recipes.json.
+
+    `kind` liga a barreira às receitas (campo "target"); `amount` é a
+    quantidade de mols da substância do alvo, usada na estequiometria.
+    """
+    kind = ""
+    label = ""
+    reaction_time = 1.0
+
+    def __init__(self, pos, amount: float):
+        super().__init__(pos)
+        self.amount = amount
+        self.state = ACTIVE
+        self.reaction_timer = 0.0
+        self.time = 0.0
+        self.applied_recipe = None
+
+    @property
+    def reactive(self) -> bool:
+        return self.state == ACTIVE
+
+    @property
+    def interactive(self) -> bool:
+        return self.reactive
+
+    @property
+    def prompt(self) -> str:
+        return f"Aplicar reagente: {self.label}"
+
+    @property
+    def reaction_progress(self) -> float:
+        if self.state == DONE:
+            return 1.0
+        if self.state == ACTIVE:
+            return 0.0
+        return 1 - self.reaction_timer / self.reaction_time
+
+    def react(self, recipe) -> None:
+        self.state = REACTING
+        self.reaction_timer = self.reaction_time
+        self.applied_recipe = recipe
+
+    def update(self, dt: float, player, acoustics) -> None:
+        self.time += dt
+        if self.state == REACTING:
+            self.reaction_timer -= dt
+            if self.reaction_timer <= 0:
+                self.reaction_timer = 0.0
+                self.state = DONE
+
+
+class AcidPuddle(ChemicalBarrier):
+    """Poça de H2SO4 vazada: piso corrosivo que fere (ignora armadura) e atola.
+
+    Comprida demais para ser pulada. Neutralizada com CaCO3 ou NaHCO3,
+    borbulha (efervescência de CO2) e vira um resíduo inofensivo de sal.
+    """
+    kind = "acid_puddle"
+    label = "Poça de ácido sulfúrico"
+    reaction_time = config.EFFERVESCENCE_TIME
+
+    def __init__(self, pos, radius: float, amount: float):
+        super().__init__(pos, amount)
+        self.radius = max(config.TOXIC_CLOUD_MIN_RADIUS, min(config.TOXIC_CLOUD_MAX_RADIUS, radius))
+        self.seed = 1000 + int(pos[0]) * 31 + int(pos[1])
+
+    def contains(self, point) -> bool:
+        return self.pos.distance_to(point) < self.radius
+
+    def edge_distance(self, point) -> float:
+        return max(0.0, self.pos.distance_to(point) - self.radius)
+
+    def movement_factor(self, point) -> float:
+        return config.ACID_SLOW if self.reactive and self.contains(point) else 1.0
+
+    def update(self, dt: float, player, acoustics) -> None:
+        super().update(dt, player, acoustics)
+        if self.reactive and not player.airborne and self.contains(player.pos):
+            player.take_damage(config.ACID_DAMAGE, DamageType.CHEMICAL)
+
+
+class RustedGrate(ChemicalBarrier):
+    """Grade de ferro oxidada que tranca uma passagem (sólida até ceder).
+
+    O HCl dissolve o Fe2O3; após CORROSION_TIME segundos a grade cai.
+    """
+    kind = "rusted_grate"
+    label = "Grade de ferro oxidada"
+    reaction_time = config.CORROSION_TIME
+
+    def __init__(self, rect: pygame.Rect, amount: float):
+        super().__init__(rect.center, amount)
+        self.rect = pygame.Rect(rect)
+
+    @property
+    def blocking_rect(self):
+        return None if self.state == DONE else self.rect
+
+    def edge_distance(self, point) -> float:
+        closest_x = min(max(point[0], self.rect.left), self.rect.right)
+        closest_y = min(max(point[1], self.rect.top), self.rect.bottom)
+        return pygame.Vector2(point).distance_to((closest_x, closest_y))

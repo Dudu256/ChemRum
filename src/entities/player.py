@@ -126,8 +126,8 @@ class Player:
 
         self._update_facing(controls)
         self._update_posture(controls)
-        self._update_jump_start(dt, controls)
-        self._update_velocity(dt, controls)
+        self._update_jump_start(dt, controls, world)
+        self._update_velocity(dt, controls, world)
         self._move(self.vel * dt, world)
         self._update_jump_end(dt, world)
 
@@ -152,13 +152,14 @@ class Player:
         else:
             self.posture = Posture.WALK
 
-    def _target_velocity(self, controls: PlayerControls) -> pygame.Vector2:
+    def _target_velocity(self, controls: PlayerControls, world) -> pygame.Vector2:
         direction = pygame.Vector2(controls.move)
         if direction.length_squared() > 0:
             direction = direction.normalize()  # diagonal não fica mais rápida
-        return direction * config.PLAYER_BASE_SPEED * SPEED_MULTIPLIER[self.posture]
+        terrain = world.movement_factor_at(self.pos)  # ex.: poça de ácido atola
+        return direction * config.PLAYER_BASE_SPEED * SPEED_MULTIPLIER[self.posture] * terrain
 
-    def _update_jump_start(self, dt: float, controls: PlayerControls) -> None:
+    def _update_jump_start(self, dt: float, controls: PlayerControls, world) -> None:
         self.jump_cooldown = max(0.0, self.jump_cooldown - dt)
         if controls.jump and not self.airborne and self.jump_cooldown == 0:
             self.jump_timer = config.JUMP_DURATION
@@ -166,13 +167,13 @@ class Player:
             # Impulso de decolagem na direção pressionada: permite pular um
             # obstáculo mesmo estando encostado nele (velocidade zerada pela colisão).
             if controls.move.length_squared() > 0:
-                self.vel = self._target_velocity(controls)
+                self.vel = self._target_velocity(controls, world)
 
-    def _update_velocity(self, dt: float, controls: PlayerControls) -> None:
+    def _update_velocity(self, dt: float, controls: PlayerControls, world) -> None:
         if self.airborne:
             return  # no ar mantém o embalo do salto
 
-        target = self._target_velocity(controls)
+        target = self._target_velocity(controls, world)
 
         # Aproximação exponencial: responsiva e independente do FPS.
         blend = 1 - math.exp(-config.PLAYER_ACCELERATION * dt)

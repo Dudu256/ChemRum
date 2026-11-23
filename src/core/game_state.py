@@ -9,7 +9,12 @@ from enum import Enum, auto
 
 class GameState(Enum):
     PLAYING = auto()
+    CRAFTING = auto()   # painel de síntese aberto; a simulação continua rodando
     GAMEOVER = auto()
+
+
+# Estados em que a simulação do mundo avança a cada quadro.
+SIMULATED_STATES = {GameState.PLAYING, GameState.CRAFTING}
 
 
 class GameStateManager:
