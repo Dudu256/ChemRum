@@ -4,10 +4,13 @@
 
 Cada passo do jogador (e cada evento ruidoso do cenário, como o disparo de
 uma armadilha) vira um SoundEvent com centro e raio. Enquanto não há áudio
-real (Etapa 7), os eventos são desenhados como anéis translúcidos. Na
-Etapa 5 os zumbis passam a consultar esta mesma lista para "ouvir".
+real (Etapa 7), os eventos são desenhados como anéis translúcidos. Os
+zumbis (Etapa 5) consultam esta mesma lista para "ouvir": quem estiver
+dentro do raio de um som ouve a origem dele. Cada evento tem um `uid`
+crescente, para que cada zumbi processe cada som uma única vez.
 """
-from dataclasses import dataclass
+import itertools
+from dataclasses import dataclass, field
 
 import pygame
 
@@ -32,6 +35,9 @@ def sound_radius(floor_k: float, posture_k: float, base: float = config.SOUND_BA
     return base * floor_k * posture_k
 
 
+_event_ids = itertools.count(1)
+
+
 @dataclass
 class SoundEvent:
     pos: pygame.Vector2
@@ -39,6 +45,10 @@ class SoundEvent:
     source: str           # descrição curta: "passo", "pulo", "armadilha"...
     floor: str = None     # chave do piso, quando o som vem de um passo
     age: float = 0.0
+    uid: int = field(default_factory=lambda: next(_event_ids))
+
+    def audible_at(self, point) -> bool:
+        return self.pos.distance_to(point) <= self.radius
 
     @property
     def progress(self) -> float:

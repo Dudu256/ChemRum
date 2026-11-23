@@ -137,6 +137,34 @@ LOCK_SOUND_JAM = 200.0
 LOCK_SOUND_OPEN = 130.0
 
 # ---------------------------------------------------------------------------
+# Zumbis, visão e furtividade (GDD §5 e Roteiro Etapa 5)
+# ---------------------------------------------------------------------------
+ZOMBIE_RADIUS = 14              # hitbox circular (triângulo com base de 28 px)
+ZOMBIE_FOV_DEG = 80.0           # cone de visão
+ZOMBIE_VIEW_RANGE = 320.0       # alcance da visão em px virtuais
+ZOMBIE_CONE_RAYS = 41           # raios usados para desenhar o cone (pontos cegos)
+ZOMBIE_PROXIMITY_SENSE = 40.0   # encostar por trás também é percebido (px entre centros)
+GRASS_SNEAK_VISIBILITY = 0.5    # agachado na grama alta: visto só a metade da distância
+ZOMBIE_SPEED_PATROL = 50.0      # px/s
+ZOMBIE_SPEED_SUSPICIOUS = 75.0
+ZOMBIE_SPEED_SEARCH = 95.0
+ZOMBIE_SPEED_CHASE = 160.0      # mais lento que o jogador andando (180): dá para fugir
+ZOMBIE_TURN_RATE = 200.0        # graus/s
+ZOMBIE_TURN_RATE_CHASE = 420.0
+ZOMBIE_REACTION_TIME = 0.6      # s virando para o som antes de ir investigar
+ZOMBIE_LOOK_AROUND_TIME = 2.5   # s olhando em volta ao chegar num ponto suspeito
+ZOMBIE_PATROL_PAUSE = 1.2       # s parado em cada ponto da rota
+ZOMBIE_SEARCH_POINTS = 3        # pontos vasculhados ao redor da última posição vista
+ZOMBIE_SEARCH_RADIUS = 3        # em tiles
+ZOMBIE_ATTACK_DAMAGE = 1.0      # dano físico (armadura absorve primeiro)
+ZOMBIE_ATTACK_REACH = 8.0       # px além do contato
+ZOMBIE_STUCK_TIME = 2.0         # s sem progresso antes de recalcular o caminho
+
+TREE_COLOR = (24, 50, 28)       # Verde Escuro (GDD §6), contrasta com a grama alta
+TREE_EDGE = (12, 28, 15)
+TREE_TRUNK = (70, 52, 36)
+
+# ---------------------------------------------------------------------------
 # Câmera
 # ---------------------------------------------------------------------------
 CAMERA_SMOOTHING = 8.0  # quanto maior, mais rápido a câmera alcança o jogador
@@ -175,6 +203,11 @@ REAGENT_CLASS_COLORS = {
     "utensilio": (235, 235, 235),
     "neutro": (110, 170, 255),     # água
 }
+COLOR_ZOMBIE = (85, 140, 70)          # Verde Musgo (GDD §6)
+COLOR_ZOMBIE_EDGE = (40, 70, 34)
+COLOR_CONE_PATROL = (235, 235, 190)
+COLOR_CONE_SUSPICIOUS = (255, 170, 60)
+COLOR_CONE_CHASE = (255, 60, 50)
 COLOR_BRASS = (200, 160, 60)
 COLOR_STEEL = (150, 155, 165)
 COLOR_HOT = (255, 90, 30)
@@ -229,3 +262,4 @@ KEYS_LOCK_EXIT = (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_q)
 KEY_DEBUG_ADD_ARMOR = pygame.K_F5
 KEY_DEBUG_HEAL = pygame.K_F6
 KEY_DEBUG_LOCK_KIT = pygame.K_F7   # maçarico + 2 doses de água
+KEY_DEBUG_ZOMBIES = pygame.K_F8    # liga/desliga os zumbis (testar o resto em paz)

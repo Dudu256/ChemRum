@@ -27,8 +27,9 @@ import config
 from src.entities.interactables import (
     AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud,
 )
+from src.entities.zombie import Zombie
 from src.systems.chemistry import ItemDatabase
-from src.world.collision import circle_rect_push, resolve_circle_vs_rects
+from src.world.collision import circle_circle_push, circle_rect_push, resolve_circle_vs_rects
 
 WALL = "#"
 LOW_OBSTACLE = "o"
@@ -109,6 +110,16 @@ RUSTED_GRATES = [((34, 5), 1)]
 # Portas com fechadura térmica (tile).
 LOCKED_DOORS = [(10, 23)]
 
+# Árvores (centro em tiles, raio do tronco em px): bloqueiam passagem e visão.
+TREES = [((14.5, 2.5), 18), ((18.5, 4.5), 20), ((21.5, 2.0), 16), ((16.5, 22.5), 18), ((28.5, 18.5), 17)]
+
+# Zumbis patrulheiros: rota de pontos em tiles (o primeiro ponto é o nascimento).
+ZOMBIES = [
+    [(13.5, 9.5), (21.5, 9.5), (21.5, 14.5), (13.5, 14.5)],   # área das chapas metálicas
+    [(25.5, 7.5), (33.5, 7.5), (33.5, 12.5), (26.5, 12.5)],   # área da direita
+    [(3.5, 19.5), (22.5, 19.5), (22.5, 17.5), (3.5, 17.5)],   # trilha de terra, embaixo
+]
+
 
 class TestRoom:
     def __init__(self, layout=ROOM_LAYOUT, floor_zones=FLOOR_ZONES, items: ItemDatabase = None):
@@ -143,7 +154,13 @@ class TestRoom:
                 for c in range(col, min(col + width, self.cols)):
                     self.floor[r][c] = material
 
+        size = self.tile_size
+        self.trees = [(pygame.Vector2(x * size, y * size), radius) for (x, y), radius in TREES]
         self.interactables = self._build_interactables(items or ItemDatabase())
+        self.zombies = []
+        for route in ZOMBIES:
+            points = [(x * size, y * size) for x, y in route]
+            self.zombies.append(Zombie(points[0], points))  # nasce no primeiro ponto da rota
 
     def _build_interactables(self, items: ItemDatabase) -> list:
         size = self.tile_size
@@ -218,8 +235,14 @@ class TestRoom:
                 rects.append(blocking)
         return rects
 
+    def solid_circles_near(self, center: pygame.Vector2, radius: float):
+        """Troncos de árvore que podem tocar um círculo neste ponto."""
+        return [(c, r) for c, r in self.trees if c.distance_to(center) < r + radius + 2]
+
     def circle_collides(self, center: pygame.Vector2, radius: float, include_low: bool = True) -> bool:
         """Verdadeiro se o círculo sobrepõe algum sólido (sem corrigir a posição)."""
+        if any(circle_circle_push(center, radius, c, r) is not None for c, r in self.solid_circles_near(center, radius)):
+            return True
         return any(
             circle_rect_push(center, radius, rect) is not None
             for rect in self.solid_rects_near(center, radius, include_low)
@@ -228,7 +251,31 @@ class TestRoom:
     def resolve_circle(self, center: pygame.Vector2, radius: float, include_low: bool = True):
         """Corrige a posição de um círculo contra o mapa. Devolve as normais tocadas."""
         rects = self.solid_rects_near(center, radius, include_low)
-        return resolve_circle_vs_rects(center, radius, rects)
+        return resolve_circle_vs_rects(center, radius, rects, circles=self.solid_circles_near(center, radius))
+
+    # ------------------------------------------------------------------
+    # Visão (raycasting) e navegação dos zumbis
+    # ------------------------------------------------------------------
+    def is_opaque(self, col: int, row: int) -> bool:
+        return self.tile_at(col, row) == WALL
+
+    def vision_circles(self):
+        return self.trees
+
+    def vision_rects(self):
+        """Estruturas dinâmicas que bloqueiam a visão (portas fechadas; grades não)."""
+        return [obj.blocking_rect for obj in self.interactables
+                if getattr(obj, "blocks_vision", False) and obj.blocking_rect is not None]
+
+    def nav_passable(self, col: int, row: int) -> bool:
+        """Tile por onde um zumbi consegue andar (não pula entulho)."""
+        if self.tile_at(col, row) in (WALL, LOW_OBSTACLE):
+            return False
+        rect = self.tile_rect(col, row)
+        if any(obj.blocking_rect is not None and obj.blocking_rect.colliderect(rect) for obj in self.interactables):
+            return False
+        center = pygame.Vector2(rect.center)
+        return all(c.distance_to(center) >= r + config.ZOMBIE_RADIUS * 0.5 for c, r in self.trees)
 
     def visible_tiles(self, view: pygame.Rect):
         """Gera (rect, tipo) dos tiles não vazios dentro da área visível."""

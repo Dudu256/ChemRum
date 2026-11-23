@@ -10,6 +10,8 @@ Etapa 4: porta com fechadura emperrada e minigame de dilatação térmica
 (estado LOCKPICK).
 Revisão da química (descoberta): ficha de análise com equação lacunada
 (estado ANALYZING), bancada de mistura livre e caderno de reações.
+Etapa 5: zumbis com FSM (patrulha, suspeita, perseguição, busca), cone de
+visão com raycasting 2D e audição dos sons gerados pelo jogador.
 """
 import sys
 
@@ -118,6 +120,7 @@ class Game:
 
         self.running = True
         self.show_debug = False
+        self.zombies_enabled = True   # F8 (teste) desliga os zumbis
         self.jump_pressed = False
         self.reset_run()
 
@@ -230,6 +233,10 @@ class Game:
             self.inventory.add("macarico", 1)
             self.inventory.add("H2O", 2)
             self.hud.push_message("Kit de teste: maçarico + 2 H₂O", config.COLOR_UI_MUTED)
+        elif key == config.KEY_DEBUG_ZOMBIES:
+            self.zombies_enabled = not self.zombies_enabled
+            self.hud.push_message(f"Zumbis {'ligados' if self.zombies_enabled else 'desligados'} (teste)",
+                                  config.COLOR_UI_MUTED)
 
     # ------------------------------------------------------------------
     # Fechadura térmica (LOCKPICK)
@@ -399,25 +406,41 @@ class Game:
             controls = PlayerControls()  # mãos ocupadas: o jogador fica parado, o mundo segue
         else:
             controls = self.read_controls()
+        vitality = self.player.life + self.player.armor
         self.player.update(dt, controls, self.world)
         for obj in self.world.interactables:
             obj.update(dt, self.player, self.acoustics)
         self.process_lock_events()
         self.acoustics.track_player(self.player, self.world)
+        if self.zombies_enabled:
+            for zombie in self.world.zombies:
+                zombie.update(dt, self.player, self.world, self.acoustics)
         self.acoustics.update(dt)
+        if self.player.life + self.player.armor < vitality:
+            self.on_player_hurt()
         self.hud.update(dt)
         self.camera.update(dt, self.player.pos)
         self.interaction_target = find_interaction_target(self.player, self.world.interactables)
         if self.player.is_dead:
             self.state.change(GameState.GAMEOVER)
 
+    def on_player_hurt(self) -> None:
+        """Levar dano tira as mãos da fechadura/da ficha: o jogador precisa poder fugir."""
+        if self.state.is_state(GameState.LOCKPICK):
+            self.stop_lockpick()
+        elif self.state.is_state(GameState.ANALYZING):
+            self.close_analysis()
+
     def draw(self) -> None:
         canvas = self.display.canvas
+        zombies = self.world.zombies if self.zombies_enabled else []
         self.assets.draw_floor(canvas, self.camera, self.world)
         self.assets.draw_interactables(canvas, self.camera, self.world, self.show_debug)
+        self.assets.draw_vision_cones(canvas, self.camera, self.world, zombies)
         self.assets.draw_world(canvas, self.camera, self.world)
         self.assets.draw_structures(canvas, self.camera, self.world)
         self.assets.draw_sound_events(canvas, self.camera, self.acoustics.events)
+        self.assets.draw_zombies(canvas, self.camera, zombies, self.show_debug)
         self.assets.draw_player(canvas, self.camera, self.player)
         self.assets.draw_toxic_clouds(canvas, self.camera, self.world)
 
@@ -453,7 +476,7 @@ class Game:
         lines += [
             "WASD/setas mover | Shift correr | Ctrl/C esgueirar | Espaco pular",
             "E/clique interagir | Tab/Q sintese | F11 tela cheia",
-            "teste: F5 +armadura | F6 +vida | F7 maçarico + 2 H2O",
+            "teste: F5 +armadura | F6 +vida | F7 maçarico + 2 H2O | F8 zumbis on/off",
         ]
         return lines
 

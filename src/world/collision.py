@@ -43,17 +43,35 @@ def circle_rect_push(center: pygame.Vector2, radius: float, rect: pygame.Rect):
     return pygame.Vector2(0, to_bottom + radius)
 
 
-def resolve_circle_vs_rects(center: pygame.Vector2, radius: float, rects, iterations: int = 4):
-    """Empurra o círculo para fora de todos os retângulos (colisão deslizante).
+def circle_circle_push(center: pygame.Vector2, radius: float, other_center, other_radius: float):
+    """Vetor mínimo que separa dois círculos (ou None se não se tocam)."""
+    offset = center - pygame.Vector2(other_center)
+    min_dist = radius + other_radius
+    dist_sq = offset.length_squared()
+    if dist_sq >= min_dist * min_dist:
+        return None
+    if dist_sq < 1e-9:
+        return pygame.Vector2(min_dist, 0)
+    dist = math.sqrt(dist_sq)
+    return offset / dist * (min_dist - dist)
+
+
+def resolve_circle_vs_rects(center: pygame.Vector2, radius: float, rects, iterations: int = 4, circles=()):
+    """Empurra o círculo para fora de retângulos e círculos sólidos (colisão deslizante).
 
     Altera `center` no lugar e devolve a lista de normais das superfícies
     tocadas, usada para zerar a componente da velocidade contra a parede.
+    `circles` é uma sequência de (centro, raio), ex.: troncos de árvore.
     """
     normals = []
     for _ in range(iterations):
         moved = False
-        for rect in rects:
-            push = circle_rect_push(center, radius, rect)
+        # Cada empurrão é calculado já com a posição corrigida pelo anterior,
+        # para dois tiles vizinhos não empurrarem em dobro.
+        solids = [(circle_rect_push, (rect,)) for rect in rects]
+        solids += [(circle_circle_push, (c, r)) for c, r in circles]
+        for push_fn, args in solids:
+            push = push_fn(center, radius, *args)
             if push is None:
                 continue
             center += push

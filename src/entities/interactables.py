@@ -312,6 +312,7 @@ class LockedDoor(Interactable):
     minigame não "congela" a temperatura.
     """
     label = "Porta com fechadura emperrada"
+    blocks_vision = True  # porta de madeira maciça (grades deixam ver entre as barras)
 
     def __init__(self, rect: pygame.Rect):
         super().__init__(rect.center)

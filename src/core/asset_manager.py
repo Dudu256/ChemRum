@@ -14,7 +14,16 @@ from src.entities.interactables import (
     ACTIVE, DONE, AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud,
 )
 from src.entities.player import Posture
+from src.entities.zombie import ZombieState
+from src.systems import vision
 from src.world.test_room import LOW_OBSTACLE, WALL
+
+CONE_COLORS = {
+    ZombieState.PATROL: config.COLOR_CONE_PATROL,
+    ZombieState.SUSPICIOUS: config.COLOR_CONE_SUSPICIOUS,
+    ZombieState.SEARCH: config.COLOR_CONE_SUSPICIOUS,
+    ZombieState.CHASE: config.COLOR_CONE_CHASE,
+}
 
 
 def _blend(color_a, color_b, t: float):
@@ -104,6 +113,63 @@ class AssetManager:
                 inner = screen_rect.inflate(-8, -8)
                 pygame.draw.rect(surface, config.COLOR_LOW_OBSTACLE, inner, border_radius=4)
                 pygame.draw.rect(surface, config.COLOR_LOW_OBSTACLE_EDGE, inner, 2, border_radius=4)
+        view = camera.view_rect.inflate(80, 80)
+        for center, radius in world.trees:  # troncos grossos (GDD §6: círculo verde-escuro)
+            if not view.collidepoint(center):
+                continue
+            pos = camera.world_to_screen(center)
+            pygame.draw.circle(surface, config.TREE_COLOR, pos, radius)
+            pygame.draw.circle(surface, config.TREE_EDGE, pos, radius, 3)
+            pygame.draw.circle(surface, config.TREE_TRUNK, pos, max(4, radius // 3))
+
+    # ------------------------------------------------------------------
+    # Zumbis e cones de visão
+    # ------------------------------------------------------------------
+    def draw_vision_cones(self, surface, camera, world, zombies) -> None:
+        """Cone translúcido recortado pelos obstáculos: mostra os pontos cegos."""
+        view = camera.view_rect.inflate(config.ZOMBIE_VIEW_RANGE * 2, config.ZOMBIE_VIEW_RANGE * 2)
+        visible = [z for z in zombies if view.collidepoint(z.pos)]
+        if not visible:
+            return
+        overlay = self._overlay_surface(surface.get_size())
+        for zombie in visible:
+            polygon = vision.visibility_polygon(world, zombie.pos, zombie.facing, config.ZOMBIE_FOV_DEG,
+                                                config.ZOMBIE_VIEW_RANGE, config.ZOMBIE_CONE_RAYS)
+            points = [camera.world_to_screen(p) for p in polygon]
+            color = CONE_COLORS[zombie.state]
+            pygame.draw.polygon(overlay, (*color, 38 if zombie.state is ZombieState.PATROL else 60), points)
+            pygame.draw.lines(overlay, (*color, 110), True, points, 1)
+        surface.blit(overlay, (0, 0))
+
+    def draw_zombies(self, surface, camera, zombies, debug: bool) -> None:
+        view = camera.view_rect.inflate(60, 60)
+        for zombie in zombies:
+            if not view.collidepoint(zombie.pos):
+                continue
+            center = pygame.Vector2(camera.world_to_screen(zombie.pos))
+            # Triângulo isósceles (base 28 px) apontando para onde o zumbi olha.
+            forward, side = zombie.facing, zombie.facing.rotate(90)
+            tip = center + forward * 18
+            base_l = center - forward * 12 + side * zombie.radius
+            base_r = center - forward * 12 - side * zombie.radius
+            pygame.draw.polygon(surface, config.COLOR_ZOMBIE, [tip, base_l, base_r])
+            pygame.draw.polygon(surface, config.COLOR_ZOMBIE_EDGE, [tip, base_l, base_r], 2)
+
+            marker = {ZombieState.SUSPICIOUS: "?", ZombieState.SEARCH: "?", ZombieState.CHASE: "!"}.get(zombie.state)
+            if marker:
+                color = config.COLOR_CONE_CHASE if marker == "!" else config.COLOR_CONE_SUSPICIOUS
+                size = "title" if zombie.alert_timer > 0 else "bold"
+                self.text(surface, marker, (center.x, center.y - 26), size, color, "midbottom")
+            if debug:
+                pygame.draw.circle(surface, config.COLOR_DEBUG, center, zombie.radius, 1)
+                if zombie.path:
+                    points = [center] + [camera.world_to_screen(p) for p in zombie.path]
+                    pygame.draw.lines(surface, config.COLOR_DEBUG_NEAR, False, points, 1)
+                if zombie.last_known_pos is not None:
+                    lk = camera.world_to_screen(zombie.last_known_pos)
+                    pygame.draw.line(surface, config.COLOR_CONE_CHASE, (lk[0] - 6, lk[1] - 6), (lk[0] + 6, lk[1] + 6), 2)
+                    pygame.draw.line(surface, config.COLOR_CONE_CHASE, (lk[0] - 6, lk[1] + 6), (lk[0] + 6, lk[1] - 6), 2)
+                self.text(surface, zombie.state.value, (center.x, center.y + 20), "small", config.COLOR_DEBUG_TEXT, "midtop")
 
     # ------------------------------------------------------------------
     # Interativos (armadilhas, zonas tóxicas)
