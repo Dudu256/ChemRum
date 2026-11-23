@@ -606,6 +606,27 @@ class SectorWorld(GridWorld):
         self.trees = [tree for s in active for tree in s.trees]
         self.zombies = [z for s in active for z in s.zombies]
 
+    # --- save/load (Etapa 7) --------------------------------------------
+    def export_state(self) -> dict:
+        """Semente + estado dos objetos de cada setor gerado (a geometria é refeita)."""
+        return {
+            "seed": self.seed,
+            "current": self.current,
+            "max_reached": self.max_reached,
+            "sectors": {str(i): [obj.save_state() for obj in s.interactables] for i, s in self.sectors.items()},
+        }
+
+    def import_state(self, data: dict) -> None:
+        for key, states in data.get("sectors", {}).items():
+            index = int(key)
+            self._ensure(index)
+            for obj, state in zip(self.sectors[index].interactables, states):
+                obj.load_state(state)
+        self.current = data.get("current", 1)
+        self.max_reached = data.get("max_reached", self.current)
+        self._ensure(self.current + 1)
+        self._refresh_active()
+
     def update_progress(self, pos):
         """Atualiza o setor atual; devolve o índice se for um setor nunca alcançado."""
         index = self.sector_index_at(pos)

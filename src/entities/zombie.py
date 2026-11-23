@@ -165,6 +165,7 @@ class Zombie:
         self._stuck_timer = 0.0
         self._stuck_anchor = pygame.Vector2(self.pos)
         self._chase_repath = 0.0
+        self.events = []   # "alert" (avistou) / "groan" (ouviu algo): viram sons no jogo
 
         self.rng = random.Random(1234 + Zombie._next_seed)
         Zombie._next_seed += 1
@@ -229,9 +230,12 @@ class Zombie:
             if self.state is not ZombieState.CHASE:
                 self._enter(ZombieState.CHASE)
                 self.alert_timer = 0.8
+                self.events.append("alert")
         elif self.state is ZombieState.CHASE:
             self._enter_search()
         elif heard is not None:
+            if self.state is not ZombieState.SUSPICIOUS:
+                self.events.append("groan")
             self._enter_suspicious(heard.pos)
 
         if self.state is ZombieState.PATROL:

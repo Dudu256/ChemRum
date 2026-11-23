@@ -37,6 +37,7 @@ class ThermalLock:
         self.torque_cooldown = 0.0
         self.clec_timer = 0.0           # > 0 durante o pulso visual do "clec"
         self.events = []
+        self.sensitivity = config.TORCH_SENSITIVITY  # ajustável nas Configurações
 
     # ------------------------------------------------------------------
     # Grandezas físicas
@@ -67,7 +68,7 @@ class ThermalLock:
         previous = self.temperature
         torch_on = self.heating and not self.jammed and not self.unlocked
 
-        heat_in = config.LOCK_HEAT_RATE * config.TORCH_SENSITIVITY if torch_on else 0.0
+        heat_in = config.LOCK_HEAT_RATE * self.sensitivity if torch_on else 0.0
         cooling = config.LOCK_COOLING_K * (self.temperature - config.LOCK_AMBIENT_TEMP)
         self.temperature += (heat_in - cooling) * dt
         self.temperature = max(config.LOCK_AMBIENT_TEMP, self.temperature)

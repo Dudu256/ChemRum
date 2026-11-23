@@ -12,6 +12,7 @@ class GameState(Enum):
     CRAFTING = auto()   # bancada (mistura livre) aberta; a simulação continua rodando
     ANALYZING = auto()  # ficha de análise de um obstáculo; jogador parado, mundo segue
     LOCKPICK = auto()   # minigame da fechadura; o jogador fica parado, o mundo segue
+    PAUSED = auto()     # menu ESC: a simulação congela (o dt não é aplicado)
     GAMEOVER = auto()
 
 

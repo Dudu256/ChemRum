@@ -13,6 +13,7 @@ Revisão da química (descoberta): ficha de análise com equação lacunada
 Etapa 5: zumbis com FSM (patrulha, suspeita, perseguição, busca), cone de
 visão com raycasting 2D e audição dos sons gerados pelo jogador.
 Etapa 6: mapa infinito por setores (tool-gating), aviso de setor e pontuação.
+Etapa 7: menu de pausa (ESC) com configurações, save/load em JSON e áudio real.
 
 Uso:  python main.py              mapa infinito (semente aleatória)
       python main.py --seed 42    mapa infinito reproduzível
@@ -24,6 +25,8 @@ import pygame
 
 import config
 from src.core.asset_manager import AssetManager
+from src.core.audio import AudioManager
+from src.core.save_manager import SaveManager
 from src.core.game_state import FROZEN_PLAYER_STATES, SIMULATED_STATES, GameState, GameStateManager
 from src.entities.interactables import (
     ChemicalBarrier, CollectionPoint, LockedDoor, ToxicCloud, find_interaction_target,
@@ -34,6 +37,7 @@ from src.systems.acoustics import AcousticsSystem
 from src.systems.chemistry import ChemistryEngine, Inventory, Notebook
 from src.systems.scoring import ScoreSystem
 from src.ui.hud import ACTION_APPLY_ITEM, ACTION_PREPARE_RECIPE, ACTION_TOGGLE_ITEM, HUD
+from src.ui.pause_menu import PauseMenu
 from src.world.camera import Camera
 from src.world.chunk_gen import SectorWorld
 from src.world.test_room import TestRoom
@@ -79,8 +83,12 @@ class Display:
         pygame.display.set_caption(config.WINDOW_TITLE)
 
     def toggle_fullscreen(self) -> None:
-        self.fullscreen = not self.fullscreen
-        self._open_window()
+        self.set_fullscreen(not self.fullscreen)
+
+    def set_fullscreen(self, fullscreen: bool) -> None:
+        if fullscreen != self.fullscreen:
+            self.fullscreen = fullscreen
+            self._open_window()
 
     def present(self) -> None:
         window = pygame.display.get_surface()
@@ -116,19 +124,25 @@ class Display:
 
 
 class Game:
-    def __init__(self, sandbox: bool = False, seed: int = None):
-        """sandbox=True usa a sala de testes fixa em vez do mapa infinito."""
+    def __init__(self, sandbox: bool = False, seed: int = None, save_dir=None):
+        """sandbox=True usa a sala de testes fixa; save_dir troca a pasta de saves (testes)."""
         enable_windows_dpi_awareness()
+        pygame.mixer.pre_init(config.AUDIO_RATE, -16, 2, 512)  # latência baixa para os passos
         pygame.init()
+        self.saves = SaveManager(save_dir) if save_dir is not None else SaveManager()
+        self.settings = self.saves.load_settings()
         self.display = Display()
+        self.display.set_fullscreen(self.settings.fullscreen)
         self.clock = pygame.time.Clock()
         self.assets = AssetManager()
+        self.audio = AudioManager(self.settings)
         self.hud = HUD(self.assets)
+        self.pause_menu = PauseMenu(self.assets, self.settings)
         self.chemistry = ChemistryEngine()  # carrega e valida items.json/recipes.json
 
         self.sandbox = sandbox
         self.seed = seed if seed is not None else config.WORLD_SEED
-        self.best_score = 0
+        self.best_score = self.settings.high_score
         self.running = True
         self.show_debug = False
         self.zombies_enabled = True   # F8 (teste) desliga os zumbis
@@ -154,6 +168,8 @@ class Game:
         self.analysis_target = None      # obstáculo na ficha de análise (estado ANALYZING)
         self.lock_door = None            # porta aberta no minigame (estado LOCKPICK)
         self.time = 0.0
+        self.last_sound_uid = 0          # sons da acústica já tocados no áudio real
+        self.paused_from = GameState.PLAYING
         self.hud.messages.clear()
         self.hud.show_banner(self.sector_title(1))
 
@@ -171,12 +187,19 @@ class Game:
     # ------------------------------------------------------------------
     def run(self) -> None:
         while self.running:
-            dt = min(self.clock.tick(config.FPS) / 1000.0, config.MAX_DT)
-            self.handle_events()
-            if self.state.current in SIMULATED_STATES:
-                self.update(dt)
-            self.draw()
-            self.display.present()
+            self.frame(min(self.clock.tick(config.FPS) / 1000.0, config.MAX_DT))
+        self.shutdown()
+
+    def frame(self, dt: float) -> None:
+        """Um quadro: entrada, simulação (só se não estiver pausado) e desenho."""
+        self.handle_events()
+        if self.state.current in SIMULATED_STATES:
+            self.update(dt)
+        self.draw()
+        self.display.present()
+
+    def shutdown(self) -> None:
+        self.remember_high_score()
         pygame.quit()
 
     def handle_events(self) -> None:
@@ -186,8 +209,13 @@ class Game:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
                 self.handle_key(event.key)
+            elif event.type == pygame.MOUSEMOTION and self.state.is_state(GameState.PAUSED):
+                self.pause_menu.handle_motion(self.display.window_to_virtual(event.pos))
             elif event.type == pygame.MOUSEBUTTONDOWN:
-                if self.state.is_state(GameState.LOCKPICK):
+                if self.state.is_state(GameState.PAUSED):
+                    if event.button == 1:
+                        self.run_menu_action(self.pause_menu.handle_click(self.display.window_to_virtual(event.pos)))
+                elif self.state.is_state(GameState.LOCKPICK):
                     if event.button == 3:  # clique direito: torque (o esquerdo aquece, lido por quadro)
                         self.lock_door.lock.apply_torque()
                 elif event.button == 1:
@@ -195,15 +223,17 @@ class Game:
 
     def handle_key(self, key) -> None:
         crafting = self.state.is_state(GameState.CRAFTING)
-        if self.state.is_state(GameState.LOCKPICK):
+        if self.state.is_state(GameState.PAUSED):
+            self.run_menu_action(self.pause_menu.handle_key(key))
+        elif self.state.is_state(GameState.LOCKPICK):
             self.handle_lockpick_key(key)
         elif self.state.is_state(GameState.ANALYZING):
             self.handle_analysis_key(key)
-        elif key == config.KEY_QUIT:
+        elif key == config.KEY_PAUSE:
             if crafting:
                 self.close_bench()  # Esc fecha o painel primeiro
             else:
-                self.running = False
+                self.open_pause()
         elif key == config.KEY_FULLSCREEN:
             self.display.toggle_fullscreen()
         elif self.state.is_state(GameState.GAMEOVER):
@@ -264,6 +294,124 @@ class Game:
                                   config.COLOR_UI_MUTED)
 
     # ------------------------------------------------------------------
+    # Menu de pausa, configurações e save/load (Etapa 7)
+    # ------------------------------------------------------------------
+    def open_pause(self) -> None:
+        self.paused_from = self.state.current
+        self.pause_menu.open(can_save=not self.state.is_state(GameState.GAMEOVER), can_load=self.saves.has_save())
+        self.state.change(GameState.PAUSED)
+        self.audio.set_torch(False)
+        self.audio.pause_loops(True)
+        self.audio.play("ui_click")
+
+    def close_pause(self) -> None:
+        self.state.change(self.paused_from)
+        self.audio.pause_loops(False)
+
+    def run_menu_action(self, action) -> None:
+        if action is None:
+            return
+        self.audio.play("ui_click", 0.6)
+        if action == "resume":
+            self.close_pause()
+        elif action == "save":
+            self.save_game()
+            self.pause_menu.status = f"Jogo salvo em saves/{self.saves.slot_path.name}"
+            self.pause_menu.can_load = True
+        elif action == "load":
+            if self.load_game():
+                self.audio.pause_loops(False)
+            else:
+                self.pause_menu.status = "Save inexistente ou inválido."
+        elif action == "quit":
+            self.running = False
+        elif isinstance(action, tuple) and action[0] == "setting":
+            self.apply_setting(action[1])
+
+    def apply_setting(self, name: str) -> None:
+        if name in ("master_volume", "sfx_volume", "ambient_volume"):
+            self.audio.apply_volumes()
+            self.audio.play("pickup", 0.8)  # amostra do volume novo
+        elif name == "fullscreen":
+            self.display.set_fullscreen(self.settings.fullscreen)
+        self.saves.save_settings(self.settings)
+
+    def remember_high_score(self) -> None:
+        self.best_score = max(self.best_score, self.score.best)
+        if self.best_score > self.settings.high_score:
+            self.settings.high_score = self.best_score
+            self.saves.save_settings(self.settings)
+
+    def build_save(self) -> dict:
+        p = self.player
+        return {
+            "mode": "sandbox" if self.sandbox else "sectors",
+            "world": self.world.export_state(),
+            "player": {"pos": [p.pos.x, p.pos.y], "life": p.life, "armor": p.armor, "gas_filter": p.gas_filter_timer},
+            "inventory": dict(self.inventory.counts),
+            "notebook": sorted(self.notebook.discovered),
+            "score": {"score": self.score.score, "multiplier": self.score.multiplier, "best": self.score.best},
+        }
+
+    def save_game(self) -> None:
+        self.remember_high_score()
+        self.saves.save_game(self.build_save())
+
+    def load_game(self) -> bool:
+        data = self.saves.load_game()
+        if data is None:
+            return False
+        self.apply_save(data)
+        return True
+
+    def apply_save(self, data: dict) -> None:
+        """Recria a partida a partir do save: mesmo mundo (semente), setor, inventário e pontos."""
+        self.sandbox = data.get("mode") == "sandbox"
+        if not self.sandbox:
+            self.seed = data["world"]["seed"]
+        self.reset_run()
+        self.world.import_state(data["world"])
+        player = data["player"]
+        self.player.pos.update(*player["pos"])
+        self.player.life = player["life"]
+        self.player.armor = player["armor"]
+        self.player.gas_filter_timer = player.get("gas_filter", 0.0)
+        self.inventory.counts = {k: v for k, v in data["inventory"].items() if k in self.chemistry.items.items}
+        self.notebook.discovered = set(data.get("notebook", []))
+        score = data.get("score", {})
+        self.score.score = score.get("score", 0)
+        self.score.multiplier = score.get("multiplier", 1.0)
+        self.score.best = max(self.score.best, score.get("best", 0))
+        self.camera.world_bounds = self.world.bounds
+        self.camera.snap_to(self.player.pos)
+        self.hud.show_banner(self.sector_title(self.current_sector))
+        self.hud.push_message("Jogo carregado.", config.COLOR_UI_OK)
+
+    # ------------------------------------------------------------------
+    # Áudio
+    # ------------------------------------------------------------------
+    def current_biome(self) -> str:
+        sectors = getattr(self.world, "sectors", None)
+        if not sectors:
+            return ""
+        return sectors[self.world.current].biome
+
+    def update_audio(self) -> None:
+        listener = self.player.pos
+        for event in self.acoustics.events:
+            if event.uid > self.last_sound_uid:
+                self.audio.play_event(event, listener)
+        if self.acoustics.events:
+            self.last_sound_uid = max(self.last_sound_uid, max(e.uid for e in self.acoustics.events))
+        for zombie in self.world.zombies:
+            for event in zombie.events:
+                self.audio.play_at("zombie_alert" if event == "alert" else "zombie_groan", zombie.pos, listener)
+            zombie.events.clear()
+        lock = self.lock_door.lock if self.state.is_state(GameState.LOCKPICK) else None
+        self.audio.set_torch(lock is not None and lock.heating and not lock.jammed)
+        self.audio.set_ambient("ambient_hum" if self.current_biome() == "industrial" else "ambient_wind")
+
+    # ------------------------------------------------------------------
     # Fechadura térmica (LOCKPICK)
     # ------------------------------------------------------------------
     def start_lockpick(self, door: LockedDoor) -> None:
@@ -271,6 +419,7 @@ class Game:
             self.hud.push_message("Fechadura de latão emperrada pela oxidação. Precisa de: Maçarico", config.COLOR_UI_BAD)
             return
         self.lock_door = door
+        door.lock.sensitivity = self.settings.torch_sensitivity
         self.state.change(GameState.LOCKPICK)
 
     def stop_lockpick(self) -> None:
@@ -350,6 +499,7 @@ class Game:
         listed = ", ".join(f"+{qty} {items.formula(i)}" for i, qty in gained.items())
         self.hud.push_message(f"{point.name}: {listed}", config.COLOR_UI_OK)
         self.score.add(config.SCORE_PER_REAGENT * sum(gained.values()))
+        self.audio.play("pickup")
 
     def score_outcome(self, outcome, base_points: float) -> None:
         if outcome.success:
@@ -363,6 +513,10 @@ class Game:
         """Explicação do que aconteceu + a equação da reação ocorrida."""
         color = config.COLOR_UI_OK if outcome.success else config.COLOR_UI_BAD
         self.hud.push_message(outcome.message, color)
+        if outcome.success:
+            self.audio.play("mix_ok", 0.7)
+        elif outcome.wasted:
+            self.audio.play("mix_bad", 0.7)
         if outcome.equation:
             self.hud.push_message(outcome.equation, config.COLOR_UI_HIGHLIGHT)
 
@@ -458,14 +612,17 @@ class Game:
         self.acoustics.update(dt)
         if self.player.life + self.player.armor < vitality:
             self.on_player_hurt()
+        self.update_audio()
         self.hud.update(dt)
         self.score.update(dt)
         self.update_sector_progress()
         self.camera.world_bounds = self.world.bounds   # o mundo cresce à medida que se avança
         self.camera.update(dt, self.player.pos)
         self.interaction_target = find_interaction_target(self.player, self.world.interactables)
-        if self.player.is_dead:
+        if self.player.is_dead and not self.state.is_state(GameState.GAMEOVER):
             self.state.change(GameState.GAMEOVER)
+            self.audio.set_torch(False)
+            self.remember_high_score()
 
     def update_sector_progress(self) -> None:
         """Ao cruzar a fronteira de um setor novo: aviso discreto + pontos (sem pausar)."""
@@ -478,6 +635,7 @@ class Game:
 
     def on_player_hurt(self) -> None:
         """Levar dano tira as mãos da fechadura/da ficha: o jogador precisa poder fugir."""
+        self.audio.play("hurt")
         if self.state.is_state(GameState.LOCKPICK):
             self.stop_lockpick()
         elif self.state.is_state(GameState.ANALYZING):
@@ -491,14 +649,18 @@ class Game:
         self.assets.draw_vision_cones(canvas, self.camera, self.world, zombies)
         self.assets.draw_world(canvas, self.camera, self.world)
         self.assets.draw_structures(canvas, self.camera, self.world)
-        self.assets.draw_sound_events(canvas, self.camera, self.acoustics.events)
+        if self.settings.show_sound_rings:
+            self.assets.draw_sound_events(canvas, self.camera, self.acoustics.events)
         self.assets.draw_zombies(canvas, self.camera, zombies, self.show_debug)
         self.assets.draw_player(canvas, self.camera, self.player)
         self.assets.draw_toxic_clouds(canvas, self.camera, self.world)
 
-        crafting = self.state.is_state(GameState.CRAFTING)
-        lockpicking = self.state.is_state(GameState.LOCKPICK)
-        analyzing = self.state.is_state(GameState.ANALYZING)
+        paused = self.state.is_state(GameState.PAUSED)
+        # Pausado, o jogo mostra por baixo do menu a tela de onde veio.
+        shown = self.paused_from if paused else self.state.current
+        crafting = shown is GameState.CRAFTING
+        lockpicking = shown is GameState.LOCKPICK
+        analyzing = shown is GameState.ANALYZING
         target = None if lockpicking or analyzing else self.interaction_target
         sector_label = "SALA DE TESTES" if self.sandbox else f"SETOR {self.current_sector:02d}"
         self.hud.draw(canvas, self.player, self.inventory, self.chemistry, self.notebook, target,
@@ -509,10 +671,11 @@ class Game:
             self.hud.draw_lockpick(canvas, self.lock_door, self.inventory.count("H2O"), self.time)
         if self.show_debug and not (crafting or lockpicking or analyzing):
             self.assets.draw_debug(canvas, self.camera, self.world, self.player, self.debug_lines(), top=HUD.BOTTOM)
-        if self.state.is_state(GameState.GAMEOVER):
-            self.best_score = max(self.best_score, self.score.best)
+        if shown is GameState.GAMEOVER:
             summary = f"Pontos: {self.score.score}   |   Setor alcançado: {getattr(self.world, 'max_reached', 1):02d}"
             self.assets.draw_game_over(canvas, summary)
+        if paused:
+            self.pause_menu.draw(canvas)
 
     def debug_lines(self) -> list:
         p = self.player

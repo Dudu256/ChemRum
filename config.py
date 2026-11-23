@@ -15,6 +15,18 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 ITEMS_FILE = DATA_DIR / "items.json"
 RECIPES_FILE = DATA_DIR / "recipes.json"
+SAVE_DIR = BASE_DIR / "saves"
+AUDIO_DIR = BASE_DIR / "assets" / "audio"
+
+# ---------------------------------------------------------------------------
+# Áudio (Etapa 7)
+# ---------------------------------------------------------------------------
+AUDIO_RATE = 22050
+AUDIO_CHANNELS = 24
+SOUND_MAX_DISTANCE = 900.0   # px: além disso um som do mundo não é ouvido pelo jogador
+SOUND_PAN_DISTANCE = 600.0   # px de deslocamento lateral para o som ir todo para um lado
+# Abaixo de ~0,65x o equilíbrio térmico (T_amb + P·s/k) nem chega aos 180 °C da zona ideal.
+TORCH_SENSITIVITY_RANGE = (0.7, 1.5)
 
 # ---------------------------------------------------------------------------
 # Janela e resolução lógica (GDD §6 — Resolução Adaptativa)
@@ -276,7 +288,7 @@ KEYS_SNEAK = (pygame.K_LCTRL, pygame.K_RCTRL, pygame.K_c)
 KEY_JUMP = pygame.K_SPACE
 KEY_DEBUG = pygame.K_F3
 KEY_FULLSCREEN = pygame.K_F11
-KEY_QUIT = pygame.K_ESCAPE  # provisório: vira o Menu de Pausa na Etapa 7
+KEY_PAUSE = pygame.K_ESCAPE  # menu de pausa (fecha painéis abertos primeiro)
 KEY_RESTART = pygame.K_r    # reinicia após Game Over
 KEYS_INTERACT = (pygame.K_e,)                  # + clique esquerdo
 KEYS_CRAFT_PANEL = (pygame.K_TAB, pygame.K_q)  # bancada portátil (mistura livre)

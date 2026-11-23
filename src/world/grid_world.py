@@ -42,6 +42,15 @@ class GridWorld:
     def sector_index_at(self, pos) -> int:
         return 1
 
+    # --- save/load (Etapa 7) --------------------------------------------
+    def export_state(self) -> dict:
+        """Estado mutável dos objetos (a geometria é refeita a partir dos dados)."""
+        return {"objects": [obj.save_state() for obj in self.interactables]}
+
+    def import_state(self, data: dict) -> None:
+        for obj, state in zip(self.interactables, data.get("objects", [])):
+            obj.load_state(state)
+
     # ------------------------------------------------------------------
     # Consultas de tiles e pisos
     # ------------------------------------------------------------------

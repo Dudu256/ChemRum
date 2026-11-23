@@ -42,6 +42,13 @@ class Interactable:
     def movement_factor(self, point) -> float:
         return 1.0
 
+    # --- save/load (Etapa 7): só o que muda durante o jogo ---------------
+    def save_state(self) -> dict:
+        return {}
+
+    def load_state(self, data: dict) -> None:
+        pass
+
 
 def find_interaction_target(player, interactables, reach: float = config.INTERACT_RANGE):
     """Objeto interativo mais próximo ao alcance do jogador (ou None)."""
@@ -75,6 +82,12 @@ class BearTrap(Interactable):
             return False
         # Considera o "pé" do jogador: metade do raio do corpo.
         return self.pos.distance_to(player.pos) < self.radius + player.radius * 0.5
+
+    def save_state(self) -> dict:
+        return {"armed": self.armed}
+
+    def load_state(self, data: dict) -> None:
+        self.armed = data.get("armed", True)
 
     def update(self, dt: float, player, acoustics) -> None:
         if not self.armed or not self.is_stepped_on(player):
@@ -149,6 +162,12 @@ class CollectionPoint(Interactable):
     def edge_distance(self, point) -> float:
         return max(0.0, self.pos.distance_to(point) - self.radius)
 
+    def save_state(self) -> dict:
+        return {"collected": self.collected}
+
+    def load_state(self, data: dict) -> None:
+        self.collected = data.get("collected", False)
+
     def collect(self, inventory) -> dict:
         """Transfere o conteúdo para o inventário; devolve o que entrou."""
         gained = {}
@@ -202,6 +221,17 @@ class ChemicalBarrier(Interactable):
 
     def _on_partial(self) -> None:
         pass
+
+    def save_state(self) -> dict:
+        return {"amount": self.amount, "done": self.state != ACTIVE}
+
+    def load_state(self, data: dict) -> None:
+        self.amount = data.get("amount", self.initial_amount)
+        if data.get("done"):
+            self.amount = 0.0
+            self.state = DONE
+        elif self.amount < self.initial_amount:
+            self._on_partial()
 
     @property
     def reactive(self) -> bool:
@@ -337,6 +367,13 @@ class LockedDoor(Interactable):
 
     def edge_distance(self, point) -> float:
         return rect_edge_distance(self.rect, point)
+
+    def save_state(self) -> dict:
+        return {"unlocked": self.lock.unlocked, "overheated": self.lock.overheated_once}
+
+    def load_state(self, data: dict) -> None:
+        self.lock.unlocked = data.get("unlocked", False)
+        self.lock.overheated_once = data.get("overheated", False)
 
     def update(self, dt: float, player, acoustics) -> None:
         self.lock.update(dt)
