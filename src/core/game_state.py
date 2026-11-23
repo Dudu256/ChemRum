@@ -9,13 +9,17 @@ from enum import Enum, auto
 
 class GameState(Enum):
     PLAYING = auto()
-    CRAFTING = auto()   # painel de síntese aberto; a simulação continua rodando
+    CRAFTING = auto()   # bancada (mistura livre) aberta; a simulação continua rodando
+    ANALYZING = auto()  # ficha de análise de um obstáculo; jogador parado, mundo segue
     LOCKPICK = auto()   # minigame da fechadura; o jogador fica parado, o mundo segue
     GAMEOVER = auto()
 
 
 # Estados em que a simulação do mundo avança a cada quadro.
-SIMULATED_STATES = {GameState.PLAYING, GameState.CRAFTING, GameState.LOCKPICK}
+SIMULATED_STATES = {GameState.PLAYING, GameState.CRAFTING, GameState.ANALYZING, GameState.LOCKPICK}
+
+# Estados em que as mãos do jogador estão ocupadas (não anda).
+FROZEN_PLAYER_STATES = {GameState.ANALYZING, GameState.LOCKPICK}
 
 
 class GameStateManager:

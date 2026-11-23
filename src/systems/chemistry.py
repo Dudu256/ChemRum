@@ -1,12 +1,15 @@
-"""Motor de química (GDD §2 e Roteiro Etapa 3).
+"""Motor de química (GDD §2 e Roteiro Etapa 3, revisado por descoberta).
 
-Itens e receitas vêm de data/items.json e data/recipes.json, de modo que o
-balanceamento das reações é feito sem mexer no código. O motor:
-  * valida os arquivos ao carregar (erros de digitação aparecem na hora);
-  * calcula as quantidades exigidas pela estequiometria (receitas de
-    aplicação escalam pela quantidade de mols do alvo);
-  * verifica se uma reação pode ocorrer e explica o motivo quando não pode;
-  * executa a reação: consome reagentes, aplica o efeito e emite o som.
+Itens, alvos, receitas e misturas vêm de data/items.json e
+data/recipes.json; o balanceamento é feito sem mexer no código.
+
+O jogador nunca recebe a resposta pronta:
+  * Obstáculos: a ficha de análise mostra a equação com uma lacuna. O
+    jogador escolhe o reagente. Se acertar, a reação ocorre respeitando a
+    estequiometria (pode ser parcial se faltar reagente). Se errar, gasta
+    uma dose e acontece a química real daquele erro.
+  * Bancada: mistura livre. Uma síntese só aparece no caderno depois de
+    descoberta; antes disso o caderno mostra apenas o objetivo e uma pista.
 """
 import json
 import math
@@ -14,10 +17,12 @@ import re
 from dataclasses import dataclass, field
 
 import config
+from src.entities.player import DamageType
 
 SYNTHESIS = "synthesis"
 APPLICATION = "application"
-VALID_EFFECTS = {"heal", "armor"}
+VALID_EFFECTS = {"heal", "armor", "gas_filter"}
+BLANK = "[?]"
 
 _SUBSCRIPT = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
 
@@ -27,13 +32,17 @@ def pretty_formula(text: str) -> str:
     return re.sub(r"(?<=[A-Za-z)])(\d+)", lambda m: m.group(1).translate(_SUBSCRIPT), text)
 
 
+def format_mol(value: float) -> str:
+    return f"{value:.1f}".replace(".", ",")
+
+
 def _load_json(path):
     with open(path, encoding="utf-8") as file:
         return json.load(file)
 
 
 # ----------------------------------------------------------------------
-# Itens e inventário
+# Itens, inventário e caderno
 # ----------------------------------------------------------------------
 class ItemDatabase:
     def __init__(self, path=config.ITEMS_FILE):
@@ -101,9 +110,29 @@ class Inventory:
     def entries(self):
         return list(self.counts.items())
 
+    def reagents(self):
+        """Itens consumíveis (sem utensílios), na ordem de coleta."""
+        return [item_id for item_id in self.counts if not self.items.is_tool(item_id)]
+
+
+class Notebook:
+    """Caderno de reações: guarda o que o jogador já descobriu."""
+
+    def __init__(self):
+        self.discovered = set()
+
+    def knows(self, recipe_id: str) -> bool:
+        return recipe_id in self.discovered
+
+    def discover(self, recipe_id: str) -> bool:
+        """Registra a descoberta; devolve True se for nova."""
+        is_new = recipe_id not in self.discovered
+        self.discovered.add(recipe_id)
+        return is_new
+
 
 # ----------------------------------------------------------------------
-# Receitas
+# Dados de receitas, alvos e misturas
 # ----------------------------------------------------------------------
 @dataclass
 class Recipe:
@@ -115,18 +144,23 @@ class Recipe:
     reagents: dict
     tools: list = field(default_factory=list)
     target: str = None
-    target_name: str = None
     effect: dict = field(default_factory=dict)
+    goal: str = ""
+    hint: str = ""
     sound_radius: float = 0.0
 
     @classmethod
     def from_dict(cls, data: dict) -> "Recipe":
-        fields = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
-        return cls(**fields)
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
     @property
     def is_application(self) -> bool:
         return self.type == APPLICATION
+
+    @property
+    def components(self) -> frozenset:
+        """Tudo o que precisa estar na mistura (reagentes + utensílios)."""
+        return frozenset(self.reagents) | frozenset(self.tools)
 
     @property
     def pretty_equation(self) -> str:
@@ -134,41 +168,102 @@ class Recipe:
 
 
 @dataclass
+class TargetInfo:
+    kind: str
+    name: str
+    formula: str
+    properties: list
+    puzzle: str
+    unit: str = ""
+    wrong: dict = field(default_factory=dict)
+    default_wrong: str = "{name} não teve efeito."
+    analysis_only: bool = False
+    advice: str = ""
+
+    @classmethod
+    def from_dict(cls, kind: str, data: dict) -> "TargetInfo":
+        return cls(kind=kind, **{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+
+
+@dataclass
+class Mixture:
+    reagents: frozenset
+    message: str
+    equation: str = ""
+    damage: float = 0.0
+    sound: float = 0.0
+
+
+@dataclass
+class Outcome:
+    """Resultado de uma tentativa (aplicar reagente ou misturar na bancada)."""
+    success: bool
+    message: str
+    equation: str = ""
+    completed: bool = False
+    recipe: Recipe = None
+    discovered: bool = False
+
+
+@dataclass
 class ReactionCheck:
     ok: bool
     reason: str
-    requirements: dict
     missing: dict
 
 
+# ----------------------------------------------------------------------
+# Motor
+# ----------------------------------------------------------------------
 class ChemistryEngine:
     def __init__(self, items: ItemDatabase = None, recipes_path=config.RECIPES_FILE):
         self.items = items or ItemDatabase()
-        self.recipes = [Recipe.from_dict(d) for d in _load_json(recipes_path)["recipes"]]
+        data = _load_json(recipes_path)
+        self.recipes = [Recipe.from_dict(d) for d in data["recipes"]]
+        self.targets = {kind: TargetInfo.from_dict(kind, d) for kind, d in data["targets"].items()}
+        self.mixtures = [
+            Mixture(frozenset(m["reagents"]), m["message"], m.get("equation", ""), m.get("damage", 0.0), m.get("sound", 0.0))
+            for m in data.get("mixtures", [])
+        ]
         self._validate()
 
     def _validate(self) -> None:
+        def check_item(item_id, where):
+            if item_id not in self.items.items:
+                raise ValueError(f"{where}: item desconhecido '{item_id}'")
+
         ids = set()
         for recipe in self.recipes:
-            where = f"recipes.json ('{recipe.id}')"
+            where = f"recipes.json (receita '{recipe.id}')"
             if recipe.id in ids:
                 raise ValueError(f"{where}: id repetido")
             ids.add(recipe.id)
             if recipe.type not in (SYNTHESIS, APPLICATION):
                 raise ValueError(f"{where}: type deve ser '{SYNTHESIS}' ou '{APPLICATION}'")
             for item_id in list(recipe.reagents) + list(recipe.tools):
-                if item_id not in self.items.items:
-                    raise ValueError(f"{where}: item desconhecido '{item_id}'")
+                check_item(item_id, where)
             for tool in recipe.tools:
                 if not self.items.is_tool(tool):
                     raise ValueError(f"{where}: '{tool}' não é utensílio")
-            if recipe.is_application and not (recipe.target and recipe.target_name):
-                raise ValueError(f"{where}: receita de aplicação precisa de target e target_name")
-            if not recipe.is_application:
-                if not recipe.effect:
-                    raise ValueError(f"{where}: síntese sem efeito")
-                if not set(recipe.effect) <= VALID_EFFECTS:
+            if recipe.is_application:
+                if recipe.target not in self.targets:
+                    raise ValueError(f"{where}: alvo desconhecido '{recipe.target}'")
+                if len(recipe.reagents) != 1:
+                    raise ValueError(f"{where}: aplicação deve usar exatamente um reagente")
+            else:
+                if not recipe.effect or not set(recipe.effect) <= VALID_EFFECTS:
                     raise ValueError(f"{where}: efeito inválido {recipe.effect}")
+                if not recipe.goal or not recipe.hint:
+                    raise ValueError(f"{where}: síntese precisa de 'goal' e 'hint' (caderno)")
+        for kind, info in self.targets.items():
+            where = f"recipes.json (alvo '{kind}')"
+            if BLANK not in info.puzzle:
+                raise ValueError(f"{where}: a equação 'puzzle' precisa de uma lacuna {BLANK}")
+            for item_id in info.wrong:
+                check_item(item_id, where)
+        for mixture in self.mixtures:
+            for item_id in mixture.reagents:
+                check_item(item_id, "recipes.json (misturas)")
 
     # ------------------------------------------------------------------
     # Consultas
@@ -176,67 +271,128 @@ class ChemistryEngine:
     def recipe(self, recipe_id: str) -> Recipe:
         return next(r for r in self.recipes if r.id == recipe_id)
 
+    @property
+    def synthesis_recipes(self):
+        return [r for r in self.recipes if not r.is_application]
+
     def recipes_for_target(self, target_kind: str):
         return [r for r in self.recipes if r.is_application and r.target == target_kind]
 
-    def requirements(self, recipe: Recipe, target=None) -> dict:
-        """Quantidades exigidas; aplicações escalam pelos mols do alvo."""
-        if recipe.is_application and target is not None:
-            return {item: math.ceil(qty * target.amount) for item, qty in recipe.reagents.items()}
-        return dict(recipe.reagents)
+    def target_info(self, target_kind: str) -> TargetInfo:
+        return self.targets[target_kind]
 
-    def check(self, recipe: Recipe, player, inventory: Inventory, target=None) -> ReactionCheck:
-        if recipe.is_application:
-            target_ok = target is not None and target.kind == recipe.target and target.reactive
-            requirements = self.requirements(recipe, target if target_ok else None)
+    def _application_recipe(self, target_kind: str, item_id: str):
+        return next((r for r in self.recipes_for_target(target_kind) if item_id in r.reagents), None)
+
+    def _formula_list(self, item_ids) -> str:
+        return " + ".join(self.items.formula(i) for i in item_ids)
+
+    # ------------------------------------------------------------------
+    # Obstáculos: aplicar um reagente escolhido pelo jogador
+    # ------------------------------------------------------------------
+    def apply_reagent(self, target, item_id: str, player, inventory: Inventory, acoustics, notebook: Notebook) -> Outcome:
+        formula = self.items.formula(item_id)
+        if inventory.count(item_id) == 0:
+            return Outcome(False, f"Sem {formula} no inventário.")
+        info = self.target_info(target.kind)
+        recipe = self._application_recipe(target.kind, item_id)
+
+        if recipe is None:
+            return self._wrong_application(info, item_id, player, inventory, acoustics, target)
+
+        # Estequiometria: usa o necessário para os mols restantes, ou tudo o que houver.
+        per_mol = recipe.reagents[item_id]
+        needed = math.ceil(per_mol * target.amount - 1e-9)
+        used = min(inventory.count(item_id), needed)
+        inventory.remove(item_id, used)
+        mols = min(target.amount, used / per_mol)
+        target.consume(mols, recipe)
+        discovered = notebook.discover(recipe.id)
+        if recipe.sound_radius > 0:
+            acoustics.emit(target.pos, recipe.sound_radius, "reacao")
+
+        if target.reactive:
+            remaining = math.ceil(per_mol * target.amount - 1e-9)
+            message = (f"Reação parcial: {used}x {formula} consumiu {format_mol(mols)} mol. "
+                       f"Restam {format_mol(target.amount)} mol (faltam {remaining}x {formula}).")
         else:
-            target_ok = True
-            requirements = self.requirements(recipe)
+            message = f"{recipe.name}! ({used}x {formula})"
+        return Outcome(True, message, recipe.pretty_equation, not target.reactive, recipe, discovered)
 
-        missing = inventory.missing(requirements)
+    def _wrong_application(self, info: TargetInfo, item_id, player, inventory, acoustics, target) -> Outcome:
+        inventory.remove(item_id, 1)  # o erro custa uma dose
+        wrong = info.wrong.get(item_id)
+        if wrong is None:
+            return Outcome(False, pretty_formula(info.default_wrong.format(name=self.items.name(item_id))))
+        if wrong.get("damage"):
+            player.take_damage(wrong["damage"], DamageType.CHEMICAL)
+        if wrong.get("sound"):
+            acoustics.emit(target.pos, wrong["sound"], "reacao")
+        return Outcome(False, pretty_formula(wrong["message"]), pretty_formula(wrong.get("equation", "")))
+
+    # ------------------------------------------------------------------
+    # Bancada: mistura livre
+    # ------------------------------------------------------------------
+    def check_synthesis(self, recipe: Recipe, player, inventory: Inventory) -> ReactionCheck:
+        missing = inventory.missing(recipe.reagents)
         missing.update(inventory.missing({tool: 1 for tool in recipe.tools}))
         if missing:
             listed = ", ".join(f"{qty}x {self.items.formula(i)}" for i, qty in missing.items())
-            return ReactionCheck(False, f"Faltam: {listed}", requirements, missing)
-        if not target_ok:
-            return ReactionCheck(False, f"Aproxime-se de: {recipe.target_name}", requirements, missing)
+            return ReactionCheck(False, f"Proporção insuficiente: faltam {listed}", missing)
         if recipe.effect.get("heal") and player.life >= player.max_life:
-            return ReactionCheck(False, "Vida já está cheia", requirements, missing)
+            return ReactionCheck(False, "Vida já está cheia — guarde os reagentes", missing)
         if recipe.effect.get("armor") and player.armor >= player.max_armor:
-            return ReactionCheck(False, "Armadura já está completa", requirements, missing)
-        return ReactionCheck(True, "Pronto", requirements, missing)
+            return ReactionCheck(False, "Armadura já está completa", missing)
+        return ReactionCheck(True, "Pronto", missing)
 
-    def best_recipe_for(self, target, player, inventory: Inventory):
-        """Primeira receita viável para o alvo; senão None e a lista de necessidades."""
-        options = self.recipes_for_target(target.kind)
-        for recipe in options:
-            if self.check(recipe, player, inventory, target).ok:
-                return recipe, None
-        needs = " ou ".join(
-            " + ".join(f"{qty}x {self.items.formula(i)}" for i, qty in self.requirements(r, target).items())
-            for r in options
-        )
-        return None, f"{target.label} precisa de {needs}" if options else "Nenhuma reação conhecida"
+    def mix(self, selection, player, inventory: Inventory, acoustics, notebook: Notebook) -> Outcome:
+        chosen = frozenset(selection)
+        if not chosen:
+            return Outcome(False, "Marque os reagentes da mistura (1-9) e aperte Enter.")
+        if any(inventory.count(i) == 0 for i in chosen):
+            return Outcome(False, "A mistura tem itens que você não possui mais.")
 
-    # ------------------------------------------------------------------
-    # Execução
-    # ------------------------------------------------------------------
-    def perform(self, recipe: Recipe, player, inventory: Inventory, acoustics, target=None) -> str:
-        result = self.check(recipe, player, inventory, target)
-        if not result.ok:
-            raise ValueError(result.reason)
+        for recipe in self.synthesis_recipes:
+            if recipe.components == chosen:
+                check = self.check_synthesis(recipe, player, inventory)
+                if not check.ok:
+                    return Outcome(False, check.reason)
+                return self._perform_synthesis(recipe, player, inventory, acoustics, notebook)
 
-        for item_id, qty in result.requirements.items():
+        for mixture in self.mixtures:
+            if mixture.reagents == chosen:
+                for item_id in chosen:
+                    inventory.remove(item_id, 1)
+                if mixture.damage:
+                    player.take_damage(mixture.damage, DamageType.CHEMICAL)
+                if mixture.sound:
+                    acoustics.emit(player.pos, mixture.sound, "reacao")
+                return Outcome(False, pretty_formula(mixture.message), pretty_formula(mixture.equation))
+
+        # Sem reação: dicas sem gastar nada.
+        for recipe in self.synthesis_recipes:
+            if chosen < recipe.components:
+                return Outcome(False, "Algo começou a reagir, mas parece faltar um componente.")
+            if recipe.components < chosen:
+                return Outcome(False, "Há itens sobrando na mistura: eles atrapalham a reação.")
+        return Outcome(False, f"Nada útil aconteceu: {self._formula_list(sorted(chosen))} não reagem entre si.")
+
+    def _perform_synthesis(self, recipe: Recipe, player, inventory, acoustics, notebook) -> Outcome:
+        for item_id, qty in recipe.reagents.items():
             inventory.remove(item_id, qty)
-
-        if recipe.is_application:
-            target.react(recipe)
-            origin = target.pos
-        else:
-            player.heal(recipe.effect.get("heal", 0))
-            player.add_armor(recipe.effect.get("armor", 0))
-            origin = player.pos
-
+        effects = []
+        if recipe.effect.get("heal"):
+            player.heal(recipe.effect["heal"])
+            effects.append(f"+{recipe.effect['heal']} coração")
+        if recipe.effect.get("armor"):
+            player.add_armor(recipe.effect["armor"])
+            effects.append(f"+{recipe.effect['armor']} placa de armadura")
+        if recipe.effect.get("gas_filter"):
+            player.equip_gas_filter(recipe.effect["gas_filter"])
+            effects.append(f"filtro de gás por {recipe.effect['gas_filter']} s")
         if recipe.sound_radius > 0:
-            acoustics.emit(origin, recipe.sound_radius, "reacao")
-        return f"{recipe.name}: {recipe.pretty_equation}"
+            acoustics.emit(player.pos, recipe.sound_radius, "reacao")
+        discovered = notebook.discover(recipe.id)
+        prefix = "Nova reação descoberta! " if discovered else ""
+        return Outcome(True, f"{prefix}{recipe.name}: {', '.join(effects)}", recipe.pretty_equation,
+                       True, recipe, discovered)

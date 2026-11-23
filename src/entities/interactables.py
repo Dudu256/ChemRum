@@ -85,11 +85,18 @@ class BearTrap(Interactable):
 
 
 class ToxicCloud(Interactable):
-    """Nuvem de gás (Cl2/H2S): dano químico contínuo que ignora a armadura.
+    """Nuvem de Cl2: dano químico contínuo que ignora a armadura.
 
     O ritmo do dano é controlado pelos i-frames do jogador
-    (TOXIC_DAMAGE a cada INVULNERABILITY_TIME segundos).
+    (TOXIC_DAMAGE a cada INVULNERABILITY_TIME segundos). Um filtro de gás
+    (carvão ativado + NaOH, sintetizado na bancada) protege por um tempo.
+    Pode ser analisada de fora (ficha), mas não neutralizada no local.
     """
+    kind = "toxic_cloud"
+    label = "Nuvem de cloro (Cl2)"
+    prompt = "Analisar: Nuvem de cloro (Cl2)"
+    interactive = True
+    reactive = False
 
     _next_seed = 0
 
@@ -104,9 +111,14 @@ class ToxicCloud(Interactable):
     def contains(self, point) -> bool:
         return self.pos.distance_to(point) < self.radius
 
+    def edge_distance(self, point) -> float:
+        distance = self.pos.distance_to(point) - self.radius
+        # Dentro da nuvem não se analisa nada (e não "rouba" a coleta de itens nela).
+        return float("inf") if distance < 0 else distance
+
     def update(self, dt: float, player, acoustics) -> None:
         self.time += dt
-        if self.contains(player.pos):
+        if self.contains(player.pos) and not player.has_gas_filter:
             player.take_damage(config.TOXIC_DAMAGE, DamageType.CHEMICAL)
 
 
@@ -154,8 +166,10 @@ class CollectionPoint(Interactable):
 class ChemicalBarrier(Interactable):
     """Base para obstáculos resolvidos por uma reação do recipes.json.
 
-    `kind` liga a barreira às receitas (campo "target"); `amount` é a
-    quantidade de mols da substância do alvo, usada na estequiometria.
+    `kind` liga a barreira às receitas e à ficha de análise (campo
+    "target"/"targets"); `amount` é a quantidade de mols da substância do
+    alvo. Reagente insuficiente gera reação parcial: `amount` diminui e a
+    barreira continua ativa até chegar a zero.
     """
     kind = ""
     label = ""
@@ -164,10 +178,30 @@ class ChemicalBarrier(Interactable):
     def __init__(self, pos, amount: float):
         super().__init__(pos)
         self.amount = amount
+        self.initial_amount = amount
         self.state = ACTIVE
         self.reaction_timer = 0.0
+        self.partial_timer = 0.0   # efervescência curta de uma reação parcial
         self.time = 0.0
         self.applied_recipe = None
+
+    @property
+    def integrity(self) -> float:
+        """Fração da substância que ainda resta (1 = intacta)."""
+        return self.amount / self.initial_amount if self.initial_amount else 0.0
+
+    def consume(self, mols: float, recipe) -> None:
+        self.amount = max(0.0, self.amount - mols)
+        if self.amount <= 1e-6:
+            self.amount = 0.0
+            self.react(recipe)
+        else:
+            self.partial_timer = config.PARTIAL_REACTION_FLASH
+            self.applied_recipe = recipe
+            self._on_partial()
+
+    def _on_partial(self) -> None:
+        pass
 
     @property
     def reactive(self) -> bool:
@@ -179,7 +213,7 @@ class ChemicalBarrier(Interactable):
 
     @property
     def prompt(self) -> str:
-        return f"Aplicar reagente: {self.label}"
+        return f"Analisar: {self.label}"
 
     @property
     def reaction_progress(self) -> float:
@@ -196,6 +230,7 @@ class ChemicalBarrier(Interactable):
 
     def update(self, dt: float, player, acoustics) -> None:
         self.time += dt
+        self.partial_timer = max(0.0, self.partial_timer - dt)
         if self.state == REACTING:
             self.reaction_timer -= dt
             if self.reaction_timer <= 0:
@@ -206,8 +241,9 @@ class ChemicalBarrier(Interactable):
 class AcidPuddle(ChemicalBarrier):
     """Poça de H2SO4 vazada: piso corrosivo que fere (ignora armadura) e atola.
 
-    Comprida demais para ser pulada. Neutralizada com CaCO3 ou NaHCO3,
-    borbulha (efervescência de CO2) e vira um resíduo inofensivo de sal.
+    Comprida demais para ser pulada. Neutralizada por uma base, borbulha e
+    vira um resíduo inofensivo de sal. Neutralizações parciais encolhem a
+    poça (a área acompanha a quantidade de ácido restante).
     """
     kind = "acid_puddle"
     label = "Poça de ácido sulfúrico"
@@ -215,8 +251,13 @@ class AcidPuddle(ChemicalBarrier):
 
     def __init__(self, pos, radius: float, amount: float):
         super().__init__(pos, amount)
-        self.radius = max(config.TOXIC_CLOUD_MIN_RADIUS, min(config.TOXIC_CLOUD_MAX_RADIUS, radius))
+        self.base_radius = max(config.TOXIC_CLOUD_MIN_RADIUS, min(config.TOXIC_CLOUD_MAX_RADIUS, radius))
+        self.radius = self.base_radius
         self.seed = 1000 + int(pos[0]) * 31 + int(pos[1])
+
+    def _on_partial(self) -> None:
+        # Área proporcional ao volume de ácido: raio ∝ √(quantidade restante).
+        self.radius = max(config.PUDDLE_MIN_RADIUS, self.base_radius * self.integrity ** 0.5)
 
     def contains(self, point) -> bool:
         return self.pos.distance_to(point) < self.radius
@@ -237,6 +278,7 @@ class RustedGrate(ChemicalBarrier):
     """Grade de ferro oxidada que tranca uma passagem (sólida até ceder).
 
     O HCl dissolve o Fe2O3; após CORROSION_TIME segundos a grade cai.
+    Com ácido insuficiente ela só enfraquece (barras mais finas).
     """
     kind = "rusted_grate"
     label = "Grade de ferro oxidada"

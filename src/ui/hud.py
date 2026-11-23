@@ -1,9 +1,11 @@
 """HUD (GDD §3 e §7).
 
-  * canto superior esquerdo: armadura (estilo Minecraft) logo acima dos corações;
+  * canto superior esquerdo: armadura (estilo Minecraft) logo acima dos
+    corações, e o tempo restante do filtro de gás;
   * canto superior direito: inventário rápido de reagentes;
   * rodapé: aviso de interação ([E] ...) e mensagens curtas;
-  * painel rápido de síntese (Tab/Q), desenhado com o jogo rodando ao fundo;
+  * bancada portátil (Tab/Q): mistura livre + caderno de reações;
+  * ficha de análise de obstáculos: equação com lacuna e escolha do reagente;
   * interface da fechadura térmica (cilindro latão/aço, termômetro, folga).
 
 O HUD só decide layout e textos; ícones e fontes vêm do AssetManager.
@@ -13,7 +15,7 @@ import math
 import pygame
 
 import config
-from src.systems.chemistry import pretty_formula
+from src.systems.chemistry import BLANK, format_mol, pretty_formula
 
 HUD_MARGIN_X = 16
 ARMOR_ROW_Y = 14
@@ -22,13 +24,20 @@ ARMOR_SPACING = 26
 HEART_SPACING = 30
 
 INVENTORY_WIDTH = 250
-PANEL_RECT = pygame.Rect(HUD_MARGIN_X, 80, 600, 0)  # altura calculada a cada quadro
-PANEL_ROW_HEIGHT = 86
+BENCH_RECT = pygame.Rect(HUD_MARGIN_X, 80, 600, 0)  # altura calculada a cada quadro
 PROMPT_Y = config.VIRTUAL_HEIGHT - 34
+
+# Ficha de análise: à esquerda do inventário (que fica no canto superior direito).
+ANALYSIS_RECT = pygame.Rect(HUD_MARGIN_X + 24, 80, config.VIRTUAL_WIDTH - INVENTORY_WIDTH - 3 * HUD_MARGIN_X - 40, 0)
 
 LOCK_PANEL_RECT = pygame.Rect(0, 0, 780, 440)
 LOCK_PANEL_RECT.center = (config.VIRTUAL_WIDTH // 2, 330)
 THERMO_MAX = 300.0  # °C no topo do termômetro
+
+# Ações devolvidas por hit_at() para cliques do mouse.
+ACTION_TOGGLE_ITEM = "toggle_item"      # bancada: marcar/desmarcar item
+ACTION_PREPARE_RECIPE = "prepare"       # bancada: preencher mistura de receita conhecida
+ACTION_APPLY_ITEM = "apply_item"        # ficha de análise: aplicar reagente
 
 
 class HUD:
@@ -36,13 +45,15 @@ class HUD:
 
     def __init__(self, assets):
         self.assets = assets
-        self.messages = []        # [texto, cor, tempo restante]
-        self._panel_hitboxes = []  # [(rect, receita)] das receitas prontas
+        self.messages = []    # [texto, cor, tempo restante]
+        self._hitboxes = []   # [(rect, (ação, valor))]
 
     # ------------------------------------------------------------------
-    # Mensagens
+    # Mensagens e cliques
     # ------------------------------------------------------------------
     def push_message(self, text: str, color=config.COLOR_UI_TEXT) -> None:
+        if not text:
+            return
         self.messages.append([text, color, config.MESSAGE_DURATION])
         self.messages = self.messages[-config.MAX_MESSAGES:]
 
@@ -51,19 +62,43 @@ class HUD:
             message[2] -= dt
         self.messages = [m for m in self.messages if m[2] > 0]
 
+    def hit_at(self, point):
+        """(ação, valor) sob o cursor, ou None."""
+        for rect, action in self._hitboxes:
+            if rect.collidepoint(point):
+                return action
+        return None
+
+    @staticmethod
+    def bench_items(inventory) -> list:
+        """Itens listados na bancada (reagentes e utensílios), na ordem das teclas 1-9."""
+        return [item_id for item_id, _ in inventory.entries()]
+
+    @staticmethod
+    def analysis_items(inventory) -> list:
+        """Itens que podem ser aplicados num obstáculo (sem utensílios)."""
+        return inventory.reagents()
+
     # ------------------------------------------------------------------
-    # Desenho
+    # Desenho principal
     # ------------------------------------------------------------------
-    def draw(self, surface, player, inventory, chemistry, target, crafting: bool) -> None:
+    def draw(self, surface, player, inventory, chemistry, notebook, target, bench_selection=None) -> None:
+        """bench_selection = None quando a bancada está fechada."""
+        self._hitboxes = []
         self._draw_row(surface, "armor", player.armor, player.max_armor, ARMOR_ROW_Y, ARMOR_SPACING)
         self._draw_row(surface, "heart", player.life, player.max_life, HEART_ROW_Y, HEART_SPACING)
+        if player.has_gas_filter:
+            x = HUD_MARGIN_X + math.ceil(player.max_life) * HEART_SPACING + 10
+            self.assets.text(surface, f"FILTRO {player.gas_filter_timer:4.1f} s", (x, HEART_ROW_Y + 3), "bold",
+                             config.REAGENT_CLASS_COLORS["base"])
         self._draw_inventory(surface, inventory, chemistry.items)
-        self._panel_hitboxes = []
+
+        crafting = bench_selection is not None
         if crafting:
-            self._draw_crafting_panel(surface, player, inventory, chemistry, target)
-        # Com o painel aberto, avisos e mensagens vão para a metade livre da tela.
-        center_x = (PANEL_RECT.right + config.VIRTUAL_WIDTH) // 2 if crafting else config.VIRTUAL_WIDTH // 2
-        self._draw_prompt(surface, player, inventory, chemistry, target, center_x)
+            self._draw_bench(surface, player, inventory, chemistry, notebook, bench_selection)
+        # Com a bancada aberta, avisos e mensagens vão para a metade livre da tela.
+        center_x = (BENCH_RECT.right + config.VIRTUAL_WIDTH) // 2 if crafting else config.VIRTUAL_WIDTH // 2
+        self._draw_prompt(surface, target, center_x)
         self._draw_messages(surface, center_x)
 
     def _draw_row(self, surface, kind: str, value: float, maximum: float, y: int, spacing: int) -> None:
@@ -87,35 +122,176 @@ class HUD:
             self.assets.text(surface, f"x{count}", (rect.right - 10, y), "bold", config.COLOR_UI_HIGHLIGHT, "topright")
             y += 22
 
-    def _draw_prompt(self, surface, player, inventory, chemistry, target, center_x: int) -> None:
+    def _draw_prompt(self, surface, target, center_x: int) -> None:
         if target is None:
             return
-        lines = [(f"[E] {target.prompt}", config.COLOR_UI_TEXT)]
-        if hasattr(target, "kind"):  # barreira química: mostra o que será usado
-            recipe, need = chemistry.best_recipe_for(target, player, inventory)
-            if recipe is not None:
-                reqs = chemistry.requirements(recipe, target)
-                used = " + ".join(f"{q}x {chemistry.items.formula(i)}" for i, q in reqs.items())
-                lines.append((f"{recipe.name}: {used}", config.COLOR_UI_OK))
-            else:
-                lines.append((need, config.COLOR_UI_BAD))
-        width = max(self.assets.text_width(text, "bold") for text, _ in lines) + 24
-        rect = pygame.Rect(0, 0, width, 12 + 22 * len(lines))
+        text = pretty_formula(f"[E] {target.prompt}")
+        rect = pygame.Rect(0, 0, self.assets.text_width(text, "bold") + 24, 34)
         rect.midbottom = (center_x, PROMPT_Y + 26)
         self.assets.panel(surface, rect, config.COLOR_UI_HIGHLIGHT)
-        for i, (text, color) in enumerate(lines):
-            self.assets.text(surface, text, (center_x, rect.top + 7 + 22 * i), "bold", color, "midtop")
+        self.assets.text(surface, text, (center_x, rect.top + 7), "bold", config.COLOR_UI_TEXT, "midtop")
 
     def _draw_messages(self, surface, center_x: int) -> None:
-        y = PROMPT_Y - 64
+        y = PROMPT_Y - 40
         for text, color, remaining in reversed(self.messages):
             alpha = round(255 * min(1.0, remaining / 0.5))  # some suavemente no fim
             width = self.assets.text_width(text, "bold") + 16
+            # Mantém a mensagem inteira dentro da tela, mesmo deslocada pela bancada.
+            x = max(width // 2 + 4, min(center_x, config.VIRTUAL_WIDTH - width // 2 - 4))
             backdrop = pygame.Surface((width, 22), pygame.SRCALPHA)
-            backdrop.fill((0, 0, 0, round(150 * alpha / 255)))
-            surface.blit(backdrop, backdrop.get_rect(midbottom=(center_x, y + 2)))
-            self.assets.text(surface, text, (center_x, y), "bold", color, "midbottom", alpha)
+            backdrop.fill((0, 0, 0, round(160 * alpha / 255)))
+            surface.blit(backdrop, backdrop.get_rect(midbottom=(x, y + 2)))
+            self.assets.text(surface, text, (x, y), "bold", color, "midbottom", alpha)
             y -= 26
+
+    # ------------------------------------------------------------------
+    # Ficha de análise (estado ANALYZING)
+    # ------------------------------------------------------------------
+    def draw_analysis(self, surface, target, chemistry, inventory, notebook) -> None:
+        a = self.assets
+        info = chemistry.target_info(target.kind)
+        items = self.analysis_items(inventory)
+        known = [r for r in chemistry.recipes_for_target(target.kind) if notebook.knows(r.id)]
+
+        rows = math.ceil(min(len(items), 9) / 2)
+        choice_height = 28 if info.analysis_only or not items else 26 + rows * 28
+        rect = ANALYSIS_RECT.copy()
+        rect.height = (46 + (0 if info.analysis_only else 26) + len(info.properties) * 22
+                       + 70 + len(known) * 22 + 8 + choice_height + 34)
+        a.panel(surface, rect, config.COLOR_UI_HIGHLIGHT)
+
+        x = rect.left + 20
+        y = rect.top + 12
+        a.text(surface, f"ANÁLISE: {info.name.upper()}", (x, y), "title", config.COLOR_UI_HIGHLIGHT)
+        a.text(surface, pretty_formula(info.formula), (rect.right - 20, y), "title", config.COLOR_UI_TEXT, "topright")
+        y += 34
+        if not info.analysis_only:
+            a.text(surface, f"Quantidade restante: {format_mol(target.amount)} {pretty_formula(info.unit)}", (x, y), "bold")
+            y += 26
+        for prop in info.properties:
+            a.text(surface, f"•  {pretty_formula(prop)}", (x, y), "normal", config.COLOR_UI_MUTED)
+            y += 22
+
+        y += 10
+        a.text(surface, "Reação-alvo — descubra o reagente que completa a equação:", (x, y), "small", config.COLOR_UI_MUTED)
+        y += 22
+        self._draw_puzzle(surface, pretty_formula(info.puzzle), (rect.centerx, y))
+        y += 38
+        for recipe in known:
+            a.text(surface, f"Descoberta: {recipe.pretty_equation}", (x, y), "normal", config.COLOR_UI_OK)
+            y += 22
+
+        y += 8
+        if info.analysis_only:
+            a.text(surface, pretty_formula(info.advice), (rect.centerx, y), "bold", config.COLOR_UI_TEXT, "midtop")
+            y += 28
+        elif not items:
+            a.text(surface, "Você não tem reagentes para testar. Explore e colete.", (x, y), "bold", config.COLOR_UI_BAD)
+            y += 28
+        else:
+            a.text(surface, "Aplicar no obstáculo (o erro gasta uma dose):", (x, y), "bold")
+            y += 26
+            column_width = (rect.width - 40) // 2
+            for index, item_id in enumerate(items[:9]):
+                col, row = index % 2, index // 2
+                cell = pygame.Rect(x + col * column_width, y + row * 28, column_width - 10, 26)
+                pygame.draw.rect(surface, (34, 42, 48), cell, border_radius=4)
+                self._hitboxes.append((cell, (ACTION_APPLY_ITEM, item_id)))
+                self._draw_item_label(surface, cell, f"[{index + 1}]", item_id, inventory.count(item_id), chemistry.items)
+            y += rows * 28
+        a.text(surface, "1-9 ou clique: aplicar   |   Esc / E: fechar", (rect.centerx, rect.bottom - 12), "small",
+               config.COLOR_UI_MUTED, "midbottom")
+
+    def _draw_puzzle(self, surface, equation: str, center) -> None:
+        """Equação com a lacuna destacada."""
+        left, _, right = equation.partition(BLANK)
+        blank = "[ ? ]"
+        widths = [self.assets.text_width(part, "title") for part in (left, blank, right)]
+        x = center[0] - sum(widths) // 2
+        for part, width, color in zip((left, blank, right), widths,
+                                      (config.COLOR_UI_TEXT, config.COLOR_UI_HIGHLIGHT, config.COLOR_UI_TEXT)):
+            self.assets.text(surface, part, (x, center[1]), "title", color)
+            x += width
+
+    def _draw_item_label(self, surface, cell, key, item_id, count, items, selected=None) -> None:
+        a = self.assets
+        x = cell.left + 6
+        if selected is not None:  # caixinha de seleção da bancada
+            box = pygame.Rect(x, cell.centery - 7, 14, 14)
+            pygame.draw.rect(surface, config.COLOR_UI_HIGHLIGHT if selected else config.COLOR_UI_MUTED, box, 0 if selected else 1)
+            x += 20
+        a.text(surface, key, (x, cell.top + 4), "small", config.COLOR_UI_MUTED)
+        a.draw_hexagon(surface, (x + 36, cell.centery), 7, items.item_class(item_id))
+        a.text(surface, items.formula(item_id), (x + 48, cell.top + 3), "bold")
+        a.text(surface, f"x{count}", (cell.right - 8, cell.top + 3), "bold", config.COLOR_UI_HIGHLIGHT, "topright")
+
+    # ------------------------------------------------------------------
+    # Bancada portátil: mistura livre + caderno (estado CRAFTING)
+    # ------------------------------------------------------------------
+    def _draw_bench(self, surface, player, inventory, chemistry, notebook, selection) -> None:
+        a = self.assets
+        items = self.bench_items(inventory)
+        recipes = chemistry.synthesis_recipes
+        item_rows = max(1, math.ceil(len(items) / 2))
+        recipe_heights = [66 if notebook.knows(r.id) else 46 for r in recipes]
+
+        rect = BENCH_RECT.copy()
+        rect.height = 160 + item_rows * 28 + sum(recipe_heights)
+        a.panel(surface, rect)
+        x, y = rect.left + 14, rect.top + 10
+        a.text(surface, "BANCADA PORTÁTIL — MISTURA LIVRE", (x, y), "title", config.COLOR_UI_BORDER)
+        y += 32
+        a.text(surface, "Marque os itens da mistura (1-9 ou clique):", (x, y), "small", config.COLOR_UI_MUTED)
+        y += 22
+
+        if not items:
+            a.text(surface, "(inventário vazio)", (x, y), "normal", config.COLOR_UI_MUTED)
+        column_width = (rect.width - 28) // 2
+        for index, item_id in enumerate(items[:9]):
+            col, row = index % 2, index // 2
+            cell = pygame.Rect(x + col * column_width, y + row * 28, column_width - 8, 26)
+            pygame.draw.rect(surface, (34, 42, 48), cell, border_radius=4)
+            self._hitboxes.append((cell, (ACTION_TOGGLE_ITEM, item_id)))
+            self._draw_item_label(surface, cell, f"[{index + 1}]", item_id, inventory.count(item_id), chemistry.items,
+                                  selected=item_id in selection)
+        y += item_rows * 28 + 8
+
+        mixture = " + ".join(chemistry.items.formula(i) for i in selection) if selection else "(vazia)"
+        a.text(surface, f"Mistura: {mixture}", (x, y), "bold", config.COLOR_UI_HIGHLIGHT if selection else config.COLOR_UI_MUTED)
+        y += 24
+        a.text(surface, "[Enter] reagir    [Backspace] limpar    [Tab/Q/Esc] fechar", (x, y), "small", config.COLOR_UI_MUTED)
+        y += 30
+
+        pygame.draw.line(surface, config.COLOR_UI_BORDER, (x, y - 8), (rect.right - 14, y - 8))
+        a.text(surface, "CADERNO DE REAÇÕES", (x, y), "bold", config.COLOR_UI_BORDER)
+        a.text(surface, f"{sum(notebook.knows(r.id) for r in recipes)}/{len(recipes)} descobertas",
+               (rect.right - 14, y + 2), "small", config.COLOR_UI_MUTED, "topright")
+        y += 28
+        for recipe, row_height in zip(recipes, recipe_heights):
+            if notebook.knows(recipe.id):
+                self._draw_known_recipe(surface, rect, y, recipe, row_height, inventory, chemistry)
+            else:
+                a.text(surface, f"???  —  {recipe.goal}", (x, y), "bold", config.COLOR_UI_MUTED)
+                a.text(surface, pretty_formula(recipe.hint), (x + 12, y + 20), "small", config.COLOR_UI_MUTED)
+            y += row_height
+
+    def _draw_known_recipe(self, surface, panel, y, recipe, row_height, inventory, chemistry) -> None:
+        a = self.assets
+        x = panel.left + 14
+        row = pygame.Rect(panel.left + 6, y - 4, panel.width - 12, row_height - 6)
+        pygame.draw.rect(surface, (34, 52, 44), row, border_radius=4)
+        self._hitboxes.append((row, (ACTION_PREPARE_RECIPE, recipe.id)))
+        a.text(surface, recipe.name, (x, y), "bold", config.COLOR_UI_HIGHLIGHT)
+        a.text(surface, "clique: preparar mistura", (panel.right - 14, y + 2), "small", config.COLOR_UI_MUTED, "topright")
+        a.text(surface, recipe.pretty_equation, (x + 8, y + 20), "normal")
+        cx = x + 8
+        chips = [(item, qty) for item, qty in recipe.reagents.items()] + [(tool, 1) for tool in recipe.tools]
+        for item_id, qty in chips:
+            have = inventory.count(item_id)
+            enough = have >= qty
+            a.draw_hexagon(surface, (cx + 6, y + 48), 6, chemistry.items.item_class(item_id))
+            label = f"{chemistry.items.formula(item_id)} {have}/{qty}"
+            cx += a.text(surface, label, (cx + 16, y + 40), "small", config.COLOR_UI_OK if enough else config.COLOR_UI_BAD).width + 30
 
     # ------------------------------------------------------------------
     # Fechadura térmica (estado LOCKPICK)
@@ -195,85 +371,3 @@ class HUD:
         if lock.heating:
             return "Aquecendo o latão... espere o estalo", config.COLOR_UI_TEXT
         return "Segure ESPAÇO (ou clique) para aquecer até o estalo", config.COLOR_UI_TEXT
-
-    # ------------------------------------------------------------------
-    # Painel rápido de síntese (Tab / Q)
-    # ------------------------------------------------------------------
-    @staticmethod
-    def crafting_lists(chemistry, player, inventory, target):
-        """Separa as receitas em (prontas, faltando).
-
-        Cada item é (receita, checagem, alvo): o alvo só é usado quando a
-        receita é de aplicação e o jogador está ao lado do obstáculo certo.
-        """
-        ready, blocked = [], []
-        for recipe in chemistry.recipes:
-            check_target = target if recipe.is_application and getattr(target, "kind", None) == recipe.target else None
-            result = chemistry.check(recipe, player, inventory, check_target)
-            (ready if result.ok else blocked).append((recipe, result, check_target))
-        return ready, blocked
-
-    def recipe_at(self, point):
-        """Receita pronta sob o cursor (para clique), ou None."""
-        for rect, recipe in self._panel_hitboxes:
-            if rect.collidepoint(point):
-                return recipe
-        return None
-
-    def _draw_crafting_panel(self, surface, player, inventory, chemistry, target) -> None:
-        ready, blocked = self.crafting_lists(chemistry, player, inventory, target)
-        rows = len(ready) + len(blocked)
-        rect = PANEL_RECT.copy()
-        rect.height = 94 + rows * PANEL_ROW_HEIGHT + (26 if ready and blocked else 0)
-        self.assets.panel(surface, rect)
-        self.assets.text(surface, "BANCADA PORTÁTIL DE SÍNTESE", (rect.left + 14, rect.top + 10), "title", config.COLOR_UI_BORDER)
-        self.assets.text(surface, "1-9 ou clique: reagir  |  Tab/Q/Esc: fechar", (rect.centerx, rect.bottom - 10),
-                         "small", config.COLOR_UI_MUTED, "midbottom")
-
-        y = rect.top + 42
-        if not ready:
-            self.assets.text(surface, "Nenhuma reação possível com os reagentes atuais.", (rect.left + 14, y), "normal", config.COLOR_UI_MUTED)
-            y += 26
-        for index, (recipe, result, check_target) in enumerate(ready, start=1):
-            row = pygame.Rect(rect.left + 6, y - 4, rect.width - 12, PANEL_ROW_HEIGHT - 4)
-            pygame.draw.rect(surface, (40, 60, 50), row, border_radius=4)
-            self._panel_hitboxes.append((row, recipe))
-            self._draw_recipe_row(surface, rect, y, recipe, result, chemistry, inventory, check_target, f"[{index}]")
-            y += PANEL_ROW_HEIGHT
-        if ready and blocked:
-            self.assets.text(surface, "Faltando reagentes ou alvo:", (rect.left + 14, y), "small", config.COLOR_UI_MUTED)
-            y += 26
-        for recipe, result, check_target in blocked:
-            self._draw_recipe_row(surface, rect, y, recipe, result, chemistry, inventory, check_target, " - ")
-            y += PANEL_ROW_HEIGHT
-
-    def _draw_recipe_row(self, surface, panel, y, recipe, result, chemistry, inventory, target, key: str) -> None:
-        a = self.assets
-        x = panel.left + 14
-        title_color = config.COLOR_UI_HIGHLIGHT if result.ok else config.COLOR_UI_MUTED
-        a.text(surface, f"{key} {recipe.name}", (x, y), "bold", title_color)
-        status_color = config.COLOR_UI_OK if result.ok else config.COLOR_UI_BAD
-        a.text(surface, result.reason, (panel.right - 14, y + 1), "small", status_color, "topright")
-        a.text(surface, recipe.pretty_equation, (x + 8, y + 20), "normal", config.COLOR_UI_TEXT if result.ok else config.COLOR_UI_MUTED)
-
-        # Reagentes: tem/precisa, verde quando suficiente.
-        per_mol = recipe.is_application and target is None
-        cx = x + 8
-        requirements = chemistry.requirements(recipe, target)
-        chips = [(item, qty, False) for item, qty in requirements.items()] + [(tool, 1, True) for tool in recipe.tools]
-        for item_id, qty, is_tool in chips:
-            have = inventory.count(item_id)
-            enough = have >= qty
-            if is_tool:
-                label = f"{chemistry.items.formula(item_id)} {'ok' if enough else 'falta'}"
-            elif per_mol:
-                label = f"{chemistry.items.formula(item_id)} {have} ({qty}/mol)"
-            else:
-                label = f"{chemistry.items.formula(item_id)} {have}/{qty}"
-            a.draw_hexagon(surface, (cx + 6, y + 47), 6, chemistry.items.item_class(item_id))
-            width = a.text(surface, label, (cx + 16, y + 39), "normal", config.COLOR_UI_OK if enough else config.COLOR_UI_BAD).width
-            cx += width + 30
-        if recipe.is_application:
-            target_label = f"alvo: {pretty_formula(recipe.target_name)}"
-            a.text(surface, target_label, (panel.right - 14, y + 40), "small", config.COLOR_UI_MUTED, "topright")
-        a.text(surface, pretty_formula(recipe.principle), (x + 8, y + 60), "small", config.COLOR_UI_MUTED)

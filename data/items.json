@@ -12,6 +12,18 @@
       "class": "base",
       "description": "Antiácido de farmácia; neutraliza ácidos liberando CO2."
     },
+    "NaOH": {
+      "name": "Hidróxido de sódio",
+      "formula": "NaOH",
+      "class": "base",
+      "description": "Soda cáustica de desentupidor de pia; base forte."
+    },
+    "carvao_ativado": {
+      "name": "Carvão ativado",
+      "formula": "C ativado",
+      "class": "material",
+      "description": "Madeira carbonizada e porosa; adsorve gases."
+    },
     "HCl": {
       "name": "Ácido clorídrico",
       "formula": "HCl",
@@ -93,6 +105,16 @@
       "name": "Sucata metálica",
       "context": "industrial",
       "gives": {"sucata": 1}
+    },
+    "fogueira_apagada": {
+      "name": "Fogueira apagada",
+      "context": "floresta",
+      "gives": {"carvao_ativado": 2}
+    },
+    "desentupidor": {
+      "name": "Desentupidor de pia",
+      "context": "ruinas",
+      "gives": {"NaOH": 2}
     },
     "galao_agua": {
       "name": "Galão de água",

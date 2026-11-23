@@ -235,6 +235,9 @@ class AssetManager:
             pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 110), points)
             pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 200), points, 2)
             self._draw_bubbles(overlay, camera, puddle, count=6, color=config.COLOR_TOXIC, alpha=150, rise=4)
+            if puddle.partial_timer > 0:  # neutralização parcial: efervescência curta
+                fade = puddle.partial_timer / config.PARTIAL_REACTION_FLASH
+                self._draw_bubbles(overlay, camera, puddle, count=24, color=(240, 250, 240), alpha=round(230 * fade), rise=16)
             return
         # Reagindo: o verde dá lugar ao branco do CaSO4 enquanto o CO2 borbulha.
         t = puddle.reaction_progress
@@ -257,7 +260,8 @@ class AssetManager:
 
     def _draw_grate(self, surface, camera, grate) -> None:
         rect = camera.rect_to_screen(grate.rect)
-        t = grate.reaction_progress
+        # Progresso visual: o quanto já foi dissolvido (parcial) + a reação final.
+        t = max(grate.reaction_progress, 1 - grate.integrity) if grate.state == ACTIVE else grate.reaction_progress
         bar_color = _blend(config.COLOR_RUST, config.COLOR_FECL3, t)
         thickness = max(1, round(6 * (1 - t)))
         pygame.draw.rect(surface, config.COLOR_RUST_DARK, (rect.left, rect.top + 6, rect.width, 5))
@@ -265,7 +269,7 @@ class AssetManager:
         for i in range(5):
             x = rect.left + 4 + i * (rect.width - 8) // 4
             pygame.draw.line(surface, bar_color, (x, rect.top), (x, rect.bottom), thickness)
-        if grate.state != ACTIVE:
+        if grate.state != ACTIVE or grate.integrity < 1:
             # Escorrido amarelado de FeCl3 descendo pelas barras.
             drip = round(rect.height * t)
             for i in range(5):

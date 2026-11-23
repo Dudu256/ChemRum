@@ -12,11 +12,14 @@ Legenda do mapa:
     P  posição inicial do jogador
 
 Cadeia de desafios das Etapas 3 e 4 (mini tool-gating):
-    escombros (CaCO3) ou bancada (NaHCO3) -> neutraliza a poça de H2SO4
+    escombros (CaCO3), bancada (NaHCO3) ou desentupidor (NaOH)
+    -> neutraliza a poça de H2SO4
     -> farmácia com produtos de limpeza (HCl) -> dissolve a grade oxidada
     -> sucata + maçarico -> decapagem com H2SO4 da bateria = +1 armadura
     -> maçarico abre a porta do cofre (fechadura térmica) -> mais sucata
        e outra bateria = segunda placa de armadura
+    Paralelo: carvão ativado + NaOH = filtro de gás -> HCl extra dentro da
+    nuvem de cloro.
 """
 import pygame
 
@@ -92,6 +95,9 @@ COLLECTION_POINTS = [
     ("sucata_metalica", (32.5, 2.5)),     # dentro do depósito (atrás da grade)
     ("caixa_ferramentas", (37.5, 2.5)),
     ("galao_agua", (2.5, 21.5)),          # água para resfriar a fechadura
+    ("fogueira_apagada", (2.5, 9.5)),     # carvão ativado (filtro de gás)
+    ("desentupidor", (9.5, 13.5)),        # NaOH (filtro de gás ou neutralização)
+    ("produtos_limpeza", (35.5, 11.5)),   # no centro da nuvem de cloro: exige filtro
     ("sucata_metalica", (8.5, 22.5)),     # dentro do cofre (atrás da porta térmica)
     ("bateria", (12.5, 22.5)),
 ]

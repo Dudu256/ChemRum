@@ -8,6 +8,8 @@ Etapa 3: coleta contextual (E), inventário, painel de síntese (Tab/Q) e
 barreiras químicas (poça de H2SO4, grade oxidada).
 Etapa 4: porta com fechadura emperrada e minigame de dilatação térmica
 (estado LOCKPICK).
+Revisão da química (descoberta): ficha de análise com equação lacunada
+(estado ANALYZING), bancada de mistura livre e caderno de reações.
 """
 import sys
 
@@ -15,13 +17,15 @@ import pygame
 
 import config
 from src.core.asset_manager import AssetManager
-from src.core.game_state import SIMULATED_STATES, GameState, GameStateManager
-from src.entities.interactables import ChemicalBarrier, CollectionPoint, LockedDoor, find_interaction_target
+from src.core.game_state import FROZEN_PLAYER_STATES, SIMULATED_STATES, GameState, GameStateManager
+from src.entities.interactables import (
+    ChemicalBarrier, CollectionPoint, LockedDoor, ToxicCloud, find_interaction_target,
+)
 from src.entities.player import Player, PlayerControls
 from src.systems import lockpick
 from src.systems.acoustics import AcousticsSystem
-from src.systems.chemistry import ChemistryEngine, Inventory
-from src.ui.hud import HUD
+from src.systems.chemistry import ChemistryEngine, Inventory, Notebook
+from src.ui.hud import ACTION_APPLY_ITEM, ACTION_PREPARE_RECIPE, ACTION_TOGGLE_ITEM, HUD
 from src.world.camera import Camera
 from src.world.test_room import TestRoom
 
@@ -127,7 +131,10 @@ class Game:
         self.camera = Camera(config.VIRTUAL_WIDTH, config.VIRTUAL_HEIGHT, self.world.bounds)
         self.camera.snap_to(self.player.pos)
         self.interaction_target = None
-        self.lock_door = None   # porta aberta no minigame (estado LOCKPICK)
+        self.notebook = Notebook()       # reações descobertas nesta partida
+        self.bench_selection = []        # itens marcados na bancada (estado CRAFTING)
+        self.analysis_target = None      # obstáculo na ficha de análise (estado ANALYZING)
+        self.lock_door = None            # porta aberta no minigame (estado LOCKPICK)
         self.time = 0.0
         self.hud.messages.clear()
 
@@ -162,9 +169,11 @@ class Game:
         crafting = self.state.is_state(GameState.CRAFTING)
         if self.state.is_state(GameState.LOCKPICK):
             self.handle_lockpick_key(key)
+        elif self.state.is_state(GameState.ANALYZING):
+            self.handle_analysis_key(key)
         elif key == config.KEY_QUIT:
             if crafting:
-                self.state.change(GameState.PLAYING)  # Esc fecha o painel primeiro
+                self.close_bench()  # Esc fecha o painel primeiro
             else:
                 self.running = False
         elif key == config.KEY_FULLSCREEN:
@@ -177,18 +186,36 @@ class Game:
         elif key in config.KEYS_INTERACT:
             self.interact()
         elif key in config.KEYS_CRAFT_PANEL:
-            self.state.change(GameState.PLAYING if crafting else GameState.CRAFTING)
+            if crafting:
+                self.close_bench()
+            else:
+                self.state.change(GameState.CRAFTING)
         elif crafting and key in NUMBER_KEYS:
-            self.craft_ready_recipe(NUMBER_KEYS.index(key))
+            items = self.hud.bench_items(self.inventory)
+            index = NUMBER_KEYS.index(key)
+            if index < len(items):
+                self.toggle_bench_item(items[index])
+        elif crafting and key in config.KEYS_BENCH_MIX:
+            self.mix_bench()
+        elif crafting and key == config.KEY_BENCH_CLEAR:
+            self.bench_selection.clear()
         elif config.DEBUG_MODE:
             self.handle_debug_key(key)
 
     def handle_click(self, point) -> None:
-        if self.state.is_state(GameState.CRAFTING):
-            recipe = self.hud.recipe_at(point)
-            if recipe is not None:
-                self.perform_recipe(recipe)
-                return
+        action = self.hud.hit_at(point)
+        if self.state.is_state(GameState.CRAFTING) and action is not None:
+            kind, value = action
+            if kind == ACTION_TOGGLE_ITEM:
+                self.toggle_bench_item(value)
+            elif kind == ACTION_PREPARE_RECIPE:
+                recipe = self.chemistry.recipe(value)
+                self.bench_selection = [i for i in self.hud.bench_items(self.inventory) if i in recipe.components]
+            return
+        if self.state.is_state(GameState.ANALYZING):
+            if action is not None and action[0] == ACTION_APPLY_ITEM:
+                self.apply_to_analysis_target(action[1])
+            return
         if self.state.current in SIMULATED_STATES:
             self.interact()
 
@@ -275,12 +302,9 @@ class Game:
             self.collect(target)
         elif isinstance(target, LockedDoor):
             self.start_lockpick(target)
-        elif isinstance(target, ChemicalBarrier):
-            recipe, need = self.chemistry.best_recipe_for(target, self.player, self.inventory)
-            if recipe is None:
-                self.hud.push_message(need, config.COLOR_UI_BAD)
-            else:
-                self.perform_recipe(recipe, target)
+        elif isinstance(target, (ChemicalBarrier, ToxicCloud)):
+            self.analysis_target = target
+            self.state.change(GameState.ANALYZING)
 
     def collect(self, point: CollectionPoint) -> None:
         gained = point.collect(self.inventory)
@@ -291,21 +315,59 @@ class Game:
         listed = ", ".join(f"+{qty} {items.formula(i)}" for i, qty in gained.items())
         self.hud.push_message(f"{point.name}: {listed}", config.COLOR_UI_OK)
 
-    def craft_ready_recipe(self, index: int) -> None:
-        ready, _ = self.hud.crafting_lists(self.chemistry, self.player, self.inventory, self.interaction_target)
-        if index < len(ready):
-            recipe, _, target = ready[index]
-            self.perform_recipe(recipe, target)
+    def show_outcome(self, outcome) -> None:
+        """Explicação do que aconteceu + a equação da reação ocorrida."""
+        color = config.COLOR_UI_OK if outcome.success else config.COLOR_UI_BAD
+        self.hud.push_message(outcome.message, color)
+        if outcome.equation:
+            self.hud.push_message(outcome.equation, config.COLOR_UI_HIGHLIGHT)
 
-    def perform_recipe(self, recipe, target=None) -> None:
-        if recipe.is_application and target is None:
-            target = self.interaction_target
-        check = self.chemistry.check(recipe, self.player, self.inventory, target)
-        if not check.ok:
-            self.hud.push_message(check.reason, config.COLOR_UI_BAD)
+    # --- Ficha de análise (obstáculos) --------------------------------
+    def handle_analysis_key(self, key) -> None:
+        if key == config.KEY_FULLSCREEN:
+            self.display.toggle_fullscreen()
+        elif key in config.KEYS_LOCK_EXIT or key in config.KEYS_INTERACT:
+            self.close_analysis()
+        elif key in NUMBER_KEYS:
+            items = self.hud.analysis_items(self.inventory)
+            index = NUMBER_KEYS.index(key)
+            if index < len(items):
+                self.apply_to_analysis_target(items[index])
+
+    def apply_to_analysis_target(self, item_id: str) -> None:
+        target = self.analysis_target
+        if target is None or not getattr(target, "reactive", False):
             return
-        message = self.chemistry.perform(recipe, self.player, self.inventory, self.acoustics, target)
-        self.hud.push_message(message, config.COLOR_UI_HIGHLIGHT)
+        outcome = self.chemistry.apply_reagent(target, item_id, self.player, self.inventory, self.acoustics, self.notebook)
+        if outcome.discovered:
+            self.hud.push_message(f"Nova reação no caderno: {outcome.recipe.name}", config.COLOR_UI_HIGHLIGHT)
+        self.show_outcome(outcome)
+        if outcome.completed:
+            self.close_analysis()
+
+    def close_analysis(self) -> None:
+        self.analysis_target = None
+        if self.state.is_state(GameState.ANALYZING):
+            self.state.change(GameState.PLAYING)
+
+    # --- Bancada portátil (mistura livre) ------------------------------
+    def toggle_bench_item(self, item_id: str) -> None:
+        if item_id in self.bench_selection:
+            self.bench_selection.remove(item_id)
+        else:
+            self.bench_selection.append(item_id)
+
+    def mix_bench(self) -> None:
+        outcome = self.chemistry.mix(self.bench_selection, self.player, self.inventory, self.acoustics, self.notebook)
+        self.show_outcome(outcome)
+        # Remove da seleção o que acabou no inventário.
+        self.bench_selection = [i for i in self.bench_selection if self.inventory.count(i) > 0]
+        if outcome.success:
+            self.bench_selection.clear()
+
+    def close_bench(self) -> None:
+        self.bench_selection.clear()
+        self.state.change(GameState.PLAYING)
 
     # ------------------------------------------------------------------
     # Atualização e desenho
@@ -332,9 +394,9 @@ class Game:
     def update(self, dt: float) -> None:
         self.time += dt
         if self.state.is_state(GameState.LOCKPICK):
-            # Mãos ocupadas na fechadura: o jogador fica parado, o mundo segue.
             self.lock_door.lock.heating = self.lockpick_heating_held()
-            controls = PlayerControls()
+        if self.state.current in FROZEN_PLAYER_STATES:
+            controls = PlayerControls()  # mãos ocupadas: o jogador fica parado, o mundo segue
         else:
             controls = self.read_controls()
         self.player.update(dt, controls, self.world)
@@ -361,11 +423,15 @@ class Game:
 
         crafting = self.state.is_state(GameState.CRAFTING)
         lockpicking = self.state.is_state(GameState.LOCKPICK)
-        target = None if lockpicking else self.interaction_target
-        self.hud.draw(canvas, self.player, self.inventory, self.chemistry, target, crafting)
+        analyzing = self.state.is_state(GameState.ANALYZING)
+        target = None if lockpicking or analyzing else self.interaction_target
+        self.hud.draw(canvas, self.player, self.inventory, self.chemistry, self.notebook, target,
+                      self.bench_selection if crafting else None)
+        if analyzing:
+            self.hud.draw_analysis(canvas, self.analysis_target, self.chemistry, self.inventory, self.notebook)
         if lockpicking:
             self.hud.draw_lockpick(canvas, self.lock_door, self.inventory.count("H2O"), self.time)
-        if self.show_debug and not crafting and not lockpicking:
+        if self.show_debug and not (crafting or lockpicking or analyzing):
             self.assets.draw_debug(canvas, self.camera, self.world, self.player, self.debug_lines(), top=HUD.BOTTOM)
         if self.state.is_state(GameState.GAMEOVER):
             self.assets.draw_game_over(canvas)

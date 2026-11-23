@@ -108,8 +108,11 @@ ACID_DAMAGE = 1.0                 # piso corrosivo: dano químico por tick de i-
 ACID_SLOW = 0.5                   # multiplicador de velocidade dentro da poça
 EFFERVESCENCE_TIME = 1.5          # s de borbulhamento ao neutralizar
 CORROSION_TIME = 3.0              # s até a grade ceder ("após alguns segundos")
-MESSAGE_DURATION = 2.8            # s que um aviso fica na tela
+MESSAGE_DURATION = 4.5            # s que um aviso fica na tela (explicações químicas são longas)
 MAX_MESSAGES = 3
+GAS_FILTER_MAX_TIME = 60.0        # s máximos acumulados de filtro de gás
+PUDDLE_MIN_RADIUS = 30            # raio mínimo de uma poça parcialmente neutralizada
+PARTIAL_REACTION_FLASH = 1.0      # s de efervescência numa neutralização parcial
 
 # ---------------------------------------------------------------------------
 # Fechadura térmica (GDD §2 "Desafio Detetive" e Roteiro Etapa 4)
@@ -211,7 +214,9 @@ KEY_FULLSCREEN = pygame.K_F11
 KEY_QUIT = pygame.K_ESCAPE  # provisório: vira o Menu de Pausa na Etapa 7
 KEY_RESTART = pygame.K_r    # reinicia após Game Over
 KEYS_INTERACT = (pygame.K_e,)                  # + clique esquerdo
-KEYS_CRAFT_PANEL = (pygame.K_TAB, pygame.K_q)  # painel rápido de síntese
+KEYS_CRAFT_PANEL = (pygame.K_TAB, pygame.K_q)  # bancada portátil (mistura livre)
+KEYS_BENCH_MIX = (pygame.K_RETURN, pygame.K_KP_ENTER)
+KEY_BENCH_CLEAR = pygame.K_BACKSPACE
 
 # Minigame da fechadura: segurar Espaço/clique esquerdo aquece,
 # E/clique direito aplica torque, F joga água, Esc/Tab/Q sai.

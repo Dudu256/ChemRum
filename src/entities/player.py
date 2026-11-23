@@ -63,6 +63,7 @@ class Player:
         self.max_armor = config.PLAYER_MAX_ARMOR
         self.armor = config.PLAYER_START_ARMOR
         self.invulnerable_timer = 0.0
+        self.gas_filter_timer = 0.0   # > 0: filtro improvisado protege contra gás
 
     # ------------------------------------------------------------------
     # Vida e armadura
@@ -97,6 +98,14 @@ class Player:
     def add_armor(self, amount: float) -> None:
         self.armor = min(self.max_armor, self.armor + amount)
 
+    @property
+    def has_gas_filter(self) -> bool:
+        return self.gas_filter_timer > 0
+
+    def equip_gas_filter(self, seconds: float) -> None:
+        """Filtros se somam até o limite configurado."""
+        self.gas_filter_timer = min(config.GAS_FILTER_MAX_TIME, self.gas_filter_timer + seconds)
+
     # ------------------------------------------------------------------
     # Estado derivado
     # ------------------------------------------------------------------
@@ -123,6 +132,7 @@ class Player:
         start = pygame.Vector2(self.pos)
         self.just_landed = False
         self.invulnerable_timer = max(0.0, self.invulnerable_timer - dt)
+        self.gas_filter_timer = max(0.0, self.gas_filter_timer - dt)
 
         self._update_facing(controls)
         self._update_posture(controls)

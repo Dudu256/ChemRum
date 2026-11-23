@@ -1,10 +1,103 @@
 {
   "_formato": {
-    "type": "synthesis = feita na bancada portátil (efeito no jogador) | application = aplicada num obstáculo do cenário",
-    "reagents": "synthesis: quantidades consumidas | application: quantidades por mol da substância do alvo (o alvo informa quantos mols tem)",
-    "tools": "utensílios exigidos, não consumidos",
-    "effect": "synthesis: heal (corações) e/ou armor (placas)",
-    "sound_radius": "raio do pulso sonoro emitido pela reação (px)"
+    "targets": "ficha de análise de cada obstáculo: propriedades, equação com lacuna ([?]) e o que acontece com cada reagente ERRADO",
+    "targets.wrong": "item -> {message, equation?, damage? (químico), sound? (px)}; o reagente errado gasta 1 dose",
+    "recipes.type": "application = aplicada num obstáculo (reagents por mol do alvo) | synthesis = feita na bancada (quantidades fixas)",
+    "recipes.goal/hint": "texto mostrado no caderno enquanto a síntese ainda não foi descoberta",
+    "mixtures": "misturas da bancada que reagem de verdade mas não produzem nada útil (gastam 1 dose de cada)"
+  },
+
+  "targets": {
+    "acid_puddle": {
+      "name": "Poça de ácido sulfúrico",
+      "formula": "H2SO4",
+      "unit": "mol de H2SO4",
+      "properties": [
+        "Ácido forte · pH ≈ 1 · vazado de tanques industriais",
+        "Corrosivo: queima quem pisa (ignora armadura) e atola",
+        "Longa demais para ser pulada"
+      ],
+      "puzzle": "H2SO4 + [?] → CaSO4 + H2O + CO2↑",
+      "default_wrong": "{name} não neutraliza o ácido: nada mudou na poça.",
+      "wrong": {
+        "H2O": {
+          "message": "A água ferveu ao tocar o ácido e respingou em você! Nunca adicione água ao ácido.",
+          "equation": "H2SO4 + H2O → H3O+ + HSO4-  (ΔH muito negativo)",
+          "damage": 1.0,
+          "sound": 180
+        },
+        "HCl": {
+          "message": "Ácido com ácido não se neutraliza: o HCl só se misturou à poça."
+        },
+        "H2SO4": {
+          "message": "Mais ácido sulfúrico na poça... ela continua igualmente corrosiva."
+        },
+        "H2O2": {
+          "message": "O peróxido é oxidante, não base: não neutraliza o H2SO4."
+        },
+        "C2H5OH": {
+          "message": "O etanol apenas se dilui no ácido; sem uma base, não há neutralização."
+        },
+        "extrato_vegetal": {
+          "message": "O H2SO4 desidratou o extrato: virou uma crosta preta de carbono, mas o ácido continua ali.",
+          "equation": "C6H12O6 → 6C + 6H2O  (desidratação pelo H2SO4)"
+        },
+        "sucata": {
+          "message": "O ferro é corroído e libera hidrogênio inflamável, mas reage devagar demais para neutralizar a poça.",
+          "equation": "Fe + H2SO4 → FeSO4 + H2↑",
+          "sound": 140
+        }
+      }
+    },
+
+    "rusted_grate": {
+      "name": "Grade de ferro oxidada",
+      "formula": "Fe2O3",
+      "unit": "mol de Fe2O3",
+      "properties": [
+        "Ferrugem (óxido de ferro III) prendendo as barras",
+        "Fe2O3 é um óxido básico",
+        "Sólida: não dá para passar"
+      ],
+      "puzzle": "Fe2O3 + 6[?] → 2FeCl3 + 3H2O",
+      "default_wrong": "{name} não reage com a ferrugem: a grade continua firme.",
+      "wrong": {
+        "H2SO4": {
+          "message": "A frio, o H2SO4 diluído da bateria ataca a ferrugem muito devagar: a decapagem sulfúrica precisa de calor (60–80 °C).",
+          "equation": "Fe2O3 + 3H2SO4 → Fe2(SO4)3 + 3H2O  (lenta a frio)"
+        },
+        "H2O": {
+          "message": "Água não dissolve o óxido; a longo prazo só alimenta mais ferrugem.",
+          "equation": "4Fe + 3O2 + 2nH2O → 2Fe2O3·nH2O"
+        },
+        "CaCO3": {
+          "message": "Fe2O3 é um óxido básico: bases não o dissolvem. É preciso um ácido."
+        },
+        "NaHCO3": {
+          "message": "Fe2O3 é um óxido básico: bases não o dissolvem. É preciso um ácido."
+        },
+        "NaOH": {
+          "message": "Fe2O3 é um óxido básico: bases não o dissolvem. É preciso um ácido."
+        },
+        "H2O2": {
+          "message": "A ferrugem catalisou a decomposição do peróxido: borbulhou oxigênio, mas a grade ficou igual.",
+          "equation": "2H2O2 → 2H2O + O2↑  (catalisada por Fe2O3)"
+        }
+      }
+    },
+
+    "toxic_cloud": {
+      "name": "Nuvem de cloro",
+      "formula": "Cl2",
+      "analysis_only": true,
+      "properties": [
+        "Gás amarelo-esverdeado, tóxico por inalação",
+        "Ignora armadura: só um filtro protege as vias aéreas",
+        "Gás ácido: reage com bases fortes"
+      ],
+      "puzzle": "Cl2 + 2[?] → NaCl + NaClO + H2O",
+      "advice": "Uma nuvem aberta não pode ser neutralizada. Monte um filtro na bancada (Tab)."
+    }
   },
 
   "recipes": [
@@ -13,11 +106,9 @@
       "name": "Neutralização com calcário",
       "type": "application",
       "target": "acid_puddle",
-      "target_name": "Poça de ácido sulfúrico",
       "equation": "H2SO4 + CaCO3 → CaSO4 + H2O + CO2↑",
-      "principle": "Neutralização ácido-base com liberação de CO2 (efervescência).",
+      "principle": "Neutralização ácido-base com liberação de CO2 (efervescência). Proporção 1:1.",
       "reagents": {"CaCO3": 1},
-      "tools": [],
       "sound_radius": 300
     },
     {
@@ -25,23 +116,29 @@
       "name": "Neutralização com bicarbonato",
       "type": "application",
       "target": "acid_puddle",
-      "target_name": "Poça de ácido sulfúrico",
       "equation": "H2SO4 + 2NaHCO3 → Na2SO4 + 2H2O + 2CO2↑",
       "principle": "Proporção 1:2 — cada mol de ácido consome dois de bicarbonato.",
       "reagents": {"NaHCO3": 2},
-      "tools": [],
       "sound_radius": 300
+    },
+    {
+      "id": "neutralizacao_soda",
+      "name": "Neutralização com soda cáustica",
+      "type": "application",
+      "target": "acid_puddle",
+      "equation": "H2SO4 + 2NaOH → Na2SO4 + 2H2O",
+      "principle": "Base forte: neutraliza sem gás, mas libera muito calor. Proporção 1:2.",
+      "reagents": {"NaOH": 2},
+      "sound_radius": 200
     },
     {
       "id": "corrosao_grade",
       "name": "Dissolução da ferrugem",
       "type": "application",
       "target": "rusted_grate",
-      "target_name": "Grade de ferro oxidada",
       "equation": "Fe2O3 + 6HCl → 2FeCl3 + 3H2O",
-      "principle": "O ácido dissolve o óxido que sustenta a grade corroída.",
+      "principle": "O ácido dissolve o óxido que sustenta a grade corroída. Proporção 1:6.",
       "reagents": {"HCl": 6},
-      "tools": [],
       "sound_radius": 140
     },
     {
@@ -50,8 +147,9 @@
       "type": "synthesis",
       "equation": "C2H5OH + H2O2 + extrato → antisséptico",
       "principle": "Antissepsia e estabilização tópica. Restaura 1 coração.",
+      "goal": "Cura: restaura 1 coração",
+      "hint": "Pista: algo que desinfeta, algo que oxida germes e algo que cicatriza.",
       "reagents": {"C2H5OH": 1, "H2O2": 1, "extrato_vegetal": 1},
-      "tools": [],
       "effect": {"heal": 1},
       "sound_radius": 60
     },
@@ -60,11 +158,86 @@
       "name": "Decapagem de sucata",
       "type": "synthesis",
       "equation": "Fe2O3 + 3H2SO4 → Fe2(SO4)3 + 3H2O",
-      "principle": "Remove a ferrugem e conforma a chapa a quente. +1 placa de armadura.",
+      "principle": "Decapagem ácida a quente + conformação da chapa. +1 placa de armadura.",
+      "goal": "Armadura: +1 placa",
+      "hint": "Pista: aço enferrujado, um ácido que dissolva o óxido... e calor.",
       "reagents": {"sucata": 1, "H2SO4": 3},
       "tools": ["macarico"],
       "effect": {"armor": 1},
       "sound_radius": 160
+    },
+    {
+      "id": "filtro_gas",
+      "name": "Filtro de gás improvisado",
+      "type": "synthesis",
+      "equation": "Cl2 + 2NaOH → NaCl + NaClO + H2O",
+      "principle": "Adsorção física no carvão + neutralização do gás ácido pelo NaOH. Protege por 25 s.",
+      "goal": "Proteção: atravessar nuvens tóxicas",
+      "hint": "Pista: um material poroso que adsorve gases + uma base forte.",
+      "reagents": {"carvao_ativado": 1, "NaOH": 1},
+      "effect": {"gas_filter": 25},
+      "sound_radius": 40
+    }
+  ],
+
+  "mixtures": [
+    {
+      "reagents": ["HCl", "NaHCO3"],
+      "message": "Efervescência! Ácido e base se neutralizaram de verdade... e você desperdiçou os dois.",
+      "equation": "HCl + NaHCO3 → NaCl + H2O + CO2↑",
+      "sound": 120
+    },
+    {
+      "reagents": ["HCl", "CaCO3"],
+      "message": "Efervescência! Ácido e carbonato se neutralizaram... e você desperdiçou os dois.",
+      "equation": "2HCl + CaCO3 → CaCl2 + H2O + CO2↑",
+      "sound": 120
+    },
+    {
+      "reagents": ["H2SO4", "NaHCO3"],
+      "message": "Efervescência! O ácido da bateria foi neutralizado no béquer — reagentes desperdiçados.",
+      "equation": "H2SO4 + 2NaHCO3 → Na2SO4 + 2H2O + 2CO2↑",
+      "sound": 120
+    },
+    {
+      "reagents": ["H2SO4", "CaCO3"],
+      "message": "Efervescência! O ácido foi neutralizado no béquer — reagentes desperdiçados.",
+      "equation": "H2SO4 + CaCO3 → CaSO4 + H2O + CO2↑",
+      "sound": 120
+    },
+    {
+      "reagents": ["HCl", "NaOH"],
+      "message": "Neutralização exotérmica: o béquer esquentou e sobrou só água salgada.",
+      "equation": "HCl + NaOH → NaCl + H2O"
+    },
+    {
+      "reagents": ["H2SO4", "NaOH"],
+      "message": "Neutralização exotérmica: o béquer esquentou e sobrou só sal e água.",
+      "equation": "H2SO4 + 2NaOH → Na2SO4 + 2H2O"
+    },
+    {
+      "reagents": ["HCl", "H2O2"],
+      "message": "Gás cloro! O peróxido oxidou o HCl e você inalou um pouco.",
+      "equation": "2HCl + H2O2 → Cl2↑ + 2H2O",
+      "damage": 0.5,
+      "sound": 100
+    },
+    {
+      "reagents": ["H2SO4", "H2O"],
+      "message": "A água ferveu no ácido e respingou! Sempre adicione o ácido à água, nunca o contrário.",
+      "equation": "H2SO4 + H2O → H3O+ + HSO4-  (ΔH muito negativo)",
+      "damage": 0.5,
+      "sound": 140
+    },
+    {
+      "reagents": ["H2SO4", "extrato_vegetal"],
+      "message": "O ácido desidratou o extrato: sobrou uma massa preta de carbono.",
+      "equation": "C6H12O6 → 6C + 6H2O  (desidratação pelo H2SO4)"
+    },
+    {
+      "reagents": ["H2O2", "sucata"],
+      "message": "A ferrugem catalisou a decomposição do peróxido: borbulhou e acabou.",
+      "equation": "2H2O2 → 2H2O + O2↑  (catalisada por Fe2O3)"
     }
   ]
 }
