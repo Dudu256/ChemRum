@@ -11,15 +11,19 @@ Legenda do mapa:
     .  chão livre
     P  posição inicial do jogador
 
-Cadeia de desafios da Etapa 3 (mini tool-gating):
+Cadeia de desafios das Etapas 3 e 4 (mini tool-gating):
     escombros (CaCO3) ou bancada (NaHCO3) -> neutraliza a poça de H2SO4
     -> farmácia com produtos de limpeza (HCl) -> dissolve a grade oxidada
     -> sucata + maçarico -> decapagem com H2SO4 da bateria = +1 armadura
+    -> maçarico abre a porta do cofre (fechadura térmica) -> mais sucata
+       e outra bateria = segunda placa de armadura
 """
 import pygame
 
 import config
-from src.entities.interactables import AcidPuddle, BearTrap, CollectionPoint, RustedGrate, ToxicCloud
+from src.entities.interactables import (
+    AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud,
+)
 from src.systems.chemistry import ItemDatabase
 from src.world.collision import circle_rect_push, resolve_circle_vs_rects
 
@@ -52,7 +56,7 @@ ROOM_LAYOUT = [
     "#..............................#########",
     "#.....#########..........#######.......#",
     "#.....#.......#........................#",
-    "#.............#..........#######.......#",
+    "#.....####.####..........#######.......#",
     "#..............................#.......#",
     "########################################",
 ]
@@ -68,10 +72,11 @@ FLOOR_ZONES = [
     ("grass", 1, 17, 38, 8),     # área de baixo: grama alta
     ("dirt", 1, 19, 38, 2),      # trilha de terra cortando a grama
     ("concrete", 25, 21, 14, 4), # corredor da poça e farmácia
+    ("concrete", 7, 22, 7, 1),   # cofre trancado pela porta térmica
 ]
 
 # Perigos (centro em tiles; podem ter frações).
-BEAR_TRAPS = [(16.5, 3.5), (20.5, 6.5), (8.5, 22.5), (22.5, 23.5), (30.5, 17.5)]
+BEAR_TRAPS = [(16.5, 3.5), (20.5, 6.5), (8.5, 17.5), (22.5, 23.5), (30.5, 17.5)]
 TOXIC_CLOUDS = [((5.5, 13.5), 55), ((35.5, 11.5), 60)]  # (centro, raio em px)
 
 # Pontos de coleta contextuais (id da fonte em items.json, centro em tiles).
@@ -86,11 +91,17 @@ COLLECTION_POINTS = [
     ("produtos_limpeza", (36.5, 23.5)),
     ("sucata_metalica", (32.5, 2.5)),     # dentro do depósito (atrás da grade)
     ("caixa_ferramentas", (37.5, 2.5)),
+    ("galao_agua", (2.5, 21.5)),          # água para resfriar a fechadura
+    ("sucata_metalica", (8.5, 22.5)),     # dentro do cofre (atrás da porta térmica)
+    ("bateria", (12.5, 22.5)),
 ]
 
 # Barreiras químicas: (centro em tiles, raio px, mols de H2SO4) e (tile, mols de Fe2O3).
 ACID_PUDDLES = [((28.5, 22.5), 80, 2)]
 RUSTED_GRATES = [((34, 5), 1)]
+
+# Portas com fechadura térmica (tile).
+LOCKED_DOORS = [(10, 23)]
 
 
 class TestRoom:
@@ -143,6 +154,8 @@ class TestRoom:
             objects.append(AcidPuddle((x * size, y * size), radius, mols))
         for (col, row), mols in RUSTED_GRATES:
             objects.append(RustedGrate(self.tile_rect(col, row), mols))
+        for col, row in LOCKED_DOORS:
+            objects.append(LockedDoor(self.tile_rect(col, row)))
         return objects
 
     # ------------------------------------------------------------------
@@ -193,7 +206,7 @@ class TestRoom:
                 kind = self.tile_at(col, row)
                 if kind == WALL or (include_low and kind == LOW_OBSTACLE):
                     rects.append(self.tile_rect(col, row))
-        for obj in self.interactables:  # grades e (na Etapa 4) portas trancadas
+        for obj in self.interactables:  # grades e portas trancadas
             blocking = obj.blocking_rect
             if blocking is not None and blocking.colliderect(area):
                 rects.append(blocking)

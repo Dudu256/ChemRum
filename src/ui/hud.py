@@ -3,7 +3,8 @@
   * canto superior esquerdo: armadura (estilo Minecraft) logo acima dos corações;
   * canto superior direito: inventário rápido de reagentes;
   * rodapé: aviso de interação ([E] ...) e mensagens curtas;
-  * painel rápido de síntese (Tab/Q), desenhado com o jogo rodando ao fundo.
+  * painel rápido de síntese (Tab/Q), desenhado com o jogo rodando ao fundo;
+  * interface da fechadura térmica (cilindro latão/aço, termômetro, folga).
 
 O HUD só decide layout e textos; ícones e fontes vêm do AssetManager.
 """
@@ -24,6 +25,10 @@ INVENTORY_WIDTH = 250
 PANEL_RECT = pygame.Rect(HUD_MARGIN_X, 80, 600, 0)  # altura calculada a cada quadro
 PANEL_ROW_HEIGHT = 86
 PROMPT_Y = config.VIRTUAL_HEIGHT - 34
+
+LOCK_PANEL_RECT = pygame.Rect(0, 0, 780, 440)
+LOCK_PANEL_RECT.center = (config.VIRTUAL_WIDTH // 2, 330)
+THERMO_MAX = 300.0  # °C no topo do termômetro
 
 
 class HUD:
@@ -111,6 +116,85 @@ class HUD:
             surface.blit(backdrop, backdrop.get_rect(midbottom=(center_x, y + 2)))
             self.assets.text(surface, text, (center_x, y), "bold", color, "midbottom", alpha)
             y -= 26
+
+    # ------------------------------------------------------------------
+    # Fechadura térmica (estado LOCKPICK)
+    # ------------------------------------------------------------------
+    def draw_lockpick(self, surface, door, water: int, time: float) -> None:
+        a = self.assets
+        lock = door.lock
+        rect = LOCK_PANEL_RECT
+        a.panel(surface, rect, config.COLOR_BRASS)
+        a.text(surface, "FECHADURA EMPERRADA — DILATAÇÃO TÉRMICA DIFERENCIAL", (rect.centerx, rect.top + 12), "title", config.COLOR_BRASS, "midtop")
+
+        a.draw_lock_cylinder(surface, (rect.left + 200, rect.top + 200), 112, lock, time)
+        a.text(surface, "latão (corpo)  |  folga  |  aço (pinos)", (rect.left + 200, rect.top + 330), "small", config.COLOR_UI_MUTED, "midtop")
+
+        self._draw_thermometer(surface, pygame.Rect(rect.left + 400, rect.top + 60, 26, 280), lock)
+
+        x, y = rect.left + 500, rect.top + 62
+        a.text(surface, f"T = {lock.temperature:5.1f} °C", (x, y), "title", a.lock_heat_color(lock))
+        a.text(surface, f"ΔT = {lock.delta_t:5.1f} K", (x, y + 30), "bold")
+        a.text(surface, f"Folga ΔL = {lock.gap_um:5.1f} µm", (x, y + 54), "bold", config.COLOR_UI_HIGHLIGHT)
+        a.text(surface, "ΔL = L₀·(α_latão − α_aço)·ΔT", (x, y + 90), "normal", config.COLOR_UI_MUTED)
+        a.text(surface, f"L₀ = {config.LOCK_CYLINDER_MM:.0f} mm", (x, y + 112), "normal", config.COLOR_UI_MUTED)
+        a.text(surface, f"α_latão = {config.ALPHA_BRASS * 1e6:.0f}×10⁻⁶ K⁻¹", (x, y + 134), "normal", config.COLOR_UI_MUTED)
+        a.text(surface, f"α_aço   = {config.ALPHA_STEEL * 1e6:.0f}×10⁻⁶ K⁻¹", (x, y + 156), "normal", config.COLOR_UI_MUTED)
+        ideal_gap = (lock.gap_at(config.LOCK_IDEAL_MIN), lock.gap_at(config.LOCK_IDEAL_MAX))
+        a.text(surface, f"Folga ideal: {ideal_gap[0]:.1f}–{ideal_gap[1]:.1f} µm", (x, y + 184), "normal", config.COLOR_TEMP_IDEAL)
+
+        status, color = self._lock_status(lock)
+        a.text(surface, status, (rect.centerx, rect.bottom - 62), "bold", color, "midtop")
+        controls = f"Segure ESPAÇO/clique: aquecer  |  E/clique dir.: torque  |  F: água (H₂O x{water})  |  Esc: sair"
+        a.text(surface, controls, (rect.centerx, rect.bottom - 30), "small", config.COLOR_UI_MUTED, "midtop")
+
+    def _draw_thermometer(self, surface, bar: pygame.Rect, lock) -> None:
+        def y_of(temp):
+            return bar.bottom - round(bar.height * min(temp, THERMO_MAX) / THERMO_MAX)
+
+        zones = [
+            (0, config.LOCK_IDEAL_MIN, config.COLOR_TEMP_COLD),
+            (config.LOCK_IDEAL_MIN, config.LOCK_IDEAL_MAX, config.COLOR_TEMP_IDEAL),
+            (config.LOCK_IDEAL_MAX, config.LOCK_OVERHEAT, config.COLOR_TEMP_WARN),
+            (config.LOCK_OVERHEAT, THERMO_MAX, config.COLOR_TEMP_DANGER),
+        ]
+        for low, high, color in zones:
+            pygame.draw.rect(surface, tuple(c // 3 for c in color), (bar.left, y_of(high), bar.width, y_of(low) - y_of(high)))
+        fill_top = y_of(lock.temperature)
+        if lock.jammed:
+            level_color = config.COLOR_TEMP_DANGER  # travada: nenhuma faixa é "boa" até esfriar
+        else:
+            level_color = next(c for low, high, c in zones if lock.temperature < high or high == THERMO_MAX)
+        pygame.draw.rect(surface, level_color, (bar.left + 5, fill_top, bar.width - 10, bar.bottom - fill_top))
+        pygame.draw.rect(surface, config.COLOR_UI_TEXT, bar, 1)
+        for temp in (config.LOCK_IDEAL_MIN, config.LOCK_IDEAL_MAX, config.LOCK_OVERHEAT):
+            pygame.draw.line(surface, config.COLOR_UI_TEXT, (bar.left - 6, y_of(temp)), (bar.right + 6, y_of(temp)))
+            self.assets.text(surface, f"{temp:.0f}", (bar.right + 10, y_of(temp)), "small", config.COLOR_UI_TEXT, "midleft")
+        if lock.jammed:
+            unjam_y = y_of(config.LOCK_UNJAM_TEMP)
+            pygame.draw.line(surface, config.COLOR_TEMP_COLD, (bar.left - 6, unjam_y), (bar.right + 6, unjam_y), 2)
+            self.assets.text(surface, f"{config.LOCK_UNJAM_TEMP:.0f} destrava", (bar.right + 10, unjam_y), "small",
+                             config.COLOR_TEMP_COLD, "midleft")
+        marker_y = fill_top
+        pygame.draw.polygon(surface, config.COLOR_UI_HIGHLIGHT, [(bar.left - 14, marker_y - 6), (bar.left - 4, marker_y), (bar.left - 14, marker_y + 6)])
+        self.assets.text(surface, "°C", (bar.centerx, bar.bottom + 6), "small", config.COLOR_UI_MUTED, "midtop")
+
+    @staticmethod
+    def _lock_status(lock):
+        if lock.unlocked:
+            return "DESTRANCADA!", config.COLOR_UI_OK
+        if lock.jammed:
+            return (f"TRAVADA — molas destemperadas. Resfrie: [F] água ou aguarde (< {config.LOCK_UNJAM_TEMP:.0f} °C)",
+                    config.COLOR_TEMP_DANGER)
+        if lock.torque_cooldown > 0:
+            return "A chave escorregou fora da zona ideal... reassentando", config.COLOR_UI_BAD
+        if lock.in_window:
+            return "CLEC! Folga ideal — aplique o torque agora [E]", config.COLOR_TEMP_IDEAL
+        if lock.temperature > config.LOCK_IDEAL_MAX:
+            return "Quente demais — solte o maçarico!", config.COLOR_TEMP_WARN
+        if lock.heating:
+            return "Aquecendo o latão... espere o estalo", config.COLOR_UI_TEXT
+        return "Segure ESPAÇO (ou clique) para aquecer até o estalo", config.COLOR_UI_TEXT
 
     # ------------------------------------------------------------------
     # Painel rápido de síntese (Tab / Q)

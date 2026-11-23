@@ -112,6 +112,28 @@ MESSAGE_DURATION = 2.8            # s que um aviso fica na tela
 MAX_MESSAGES = 3
 
 # ---------------------------------------------------------------------------
+# Fechadura térmica (GDD §2 "Desafio Detetive" e Roteiro Etapa 4)
+# ---------------------------------------------------------------------------
+ALPHA_BRASS = 19e-6         # K^-1 — corpo externo de latão
+ALPHA_STEEL = 11e-6         # K^-1 — pinos internos de aço endurecido
+LOCK_CYLINDER_MM = 12.0     # diâmetro do cilindro (L0) usado no cálculo da folga
+LOCK_AMBIENT_TEMP = 25.0    # °C
+LOCK_HEAT_RATE = 85.0       # °C/s entregues pelo maçarico
+TORCH_SENSITIVITY = 1.0     # multiplicador (vira opção de Configurações na Etapa 7)
+LOCK_COOLING_K = 0.25       # 1/s — resfriamento de Newton: dT/dt = -k (T - T_amb)
+LOCK_IDEAL_MIN = 180.0      # °C — início da zona ideal ("clec")
+LOCK_IDEAL_MAX = 240.0      # °C — fim da zona ideal
+LOCK_OVERHEAT = 260.0       # °C — acima disso as molas destemperam e a tranca trava
+LOCK_UNJAM_TEMP = 50.0      # °C — temperatura para destravar esperando
+LOCK_WATER_COOLING = 220.0  # °C removidos por uma dose de água
+LOCK_TORQUE_COOLDOWN = 1.0  # s de espera após forçar fora da janela
+LOCK_CLEC_FLASH = 0.5       # s do pulso visual do "clec"
+LOCK_SOUND_CLEC = 90.0      # raios dos sons emitidos pela fechadura (px)
+LOCK_SOUND_SLIP = 150.0
+LOCK_SOUND_JAM = 200.0
+LOCK_SOUND_OPEN = 130.0
+
+# ---------------------------------------------------------------------------
 # Câmera
 # ---------------------------------------------------------------------------
 CAMERA_SMOOTHING = 8.0  # quanto maior, mais rápido a câmera alcança o jogador
@@ -148,7 +170,17 @@ REAGENT_CLASS_COLORS = {
     "organico": (60, 220, 230),
     "material": (165, 160, 150),
     "utensilio": (235, 235, 235),
+    "neutro": (110, 170, 255),     # água
 }
+COLOR_BRASS = (200, 160, 60)
+COLOR_STEEL = (150, 155, 165)
+COLOR_HOT = (255, 90, 30)
+COLOR_DOOR = (95, 80, 62)
+COLOR_DOOR_EDGE = (60, 50, 40)
+COLOR_TEMP_COLD = (70, 130, 220)
+COLOR_TEMP_IDEAL = (90, 210, 110)
+COLOR_TEMP_WARN = (240, 170, 50)
+COLOR_TEMP_DANGER = (230, 60, 50)
 COLOR_ACID_NEUTRALIZED = (205, 205, 195)   # resíduo de CaSO4
 COLOR_RUST = (150, 82, 44)
 COLOR_RUST_DARK = (90, 50, 30)
@@ -181,6 +213,14 @@ KEY_RESTART = pygame.K_r    # reinicia após Game Over
 KEYS_INTERACT = (pygame.K_e,)                  # + clique esquerdo
 KEYS_CRAFT_PANEL = (pygame.K_TAB, pygame.K_q)  # painel rápido de síntese
 
+# Minigame da fechadura: segurar Espaço/clique esquerdo aquece,
+# E/clique direito aplica torque, F joga água, Esc/Tab/Q sai.
+KEY_LOCK_HEAT = pygame.K_SPACE
+KEYS_LOCK_TORQUE = (pygame.K_e,)
+KEY_LOCK_WATER = pygame.K_f
+KEYS_LOCK_EXIT = (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_q)
+
 # Teclas de teste (somente com DEBUG_MODE = True)
 KEY_DEBUG_ADD_ARMOR = pygame.K_F5
 KEY_DEBUG_HEAL = pygame.K_F6
+KEY_DEBUG_LOCK_KIT = pygame.K_F7   # maçarico + 2 doses de água

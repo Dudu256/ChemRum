@@ -11,7 +11,7 @@ import pygame
 
 import config
 from src.entities.interactables import (
-    ACTIVE, DONE, AcidPuddle, BearTrap, CollectionPoint, RustedGrate, ToxicCloud,
+    ACTIVE, DONE, AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud,
 )
 from src.entities.player import Posture
 from src.world.test_room import LOW_OBSTACLE, WALL
@@ -132,11 +132,68 @@ class AssetManager:
                 self.draw_hexagon(surface, camera.world_to_screen(obj.pos), obj.radius, obj.display_class)
 
     def draw_structures(self, surface, camera, world) -> None:
-        """Estruturas sólidas dinâmicas (grades), desenhadas sobre as paredes."""
+        """Estruturas sólidas dinâmicas (grades, portas), desenhadas sobre as paredes."""
         view = camera.view_rect.inflate(100, 100)
         for obj in world.interactables:
             if isinstance(obj, RustedGrate) and obj.state != DONE and view.colliderect(obj.rect):
                 self._draw_grate(surface, camera, obj)
+            elif isinstance(obj, LockedDoor) and view.colliderect(obj.rect):
+                self._draw_door(surface, camera, obj)
+
+    @staticmethod
+    def lock_heat_color(lock):
+        """Latão que avermelha conforme esquenta (0 °C extra = latão, 260 °C = brasa)."""
+        span = config.LOCK_OVERHEAT - config.LOCK_AMBIENT_TEMP
+        return _blend(config.COLOR_BRASS, config.COLOR_HOT, max(0.0, min(1.0, lock.delta_t / span)))
+
+    def _draw_door(self, surface, camera, door) -> None:
+        rect = camera.rect_to_screen(door.rect)
+        if door.is_open:
+            # Porta aberta: folha recolhida junto ao batente esquerdo.
+            leaf = pygame.Rect(rect.left, rect.top, 8, rect.height)
+            pygame.draw.rect(surface, config.COLOR_DOOR, leaf)
+            pygame.draw.rect(surface, config.COLOR_DOOR_EDGE, leaf, 1)
+            return
+        pygame.draw.rect(surface, config.COLOR_DOOR, rect)
+        for i in range(1, 4):  # tábuas reforçadas
+            x = rect.left + i * rect.width // 4
+            pygame.draw.line(surface, config.COLOR_DOOR_EDGE, (x, rect.top + 2), (x, rect.bottom - 2))
+        pygame.draw.rect(surface, config.COLOR_STEEL, (rect.left, rect.top + 8, rect.width, 4))
+        pygame.draw.rect(surface, config.COLOR_STEEL, (rect.left, rect.bottom - 12, rect.width, 4))
+        pygame.draw.rect(surface, config.COLOR_DOOR_EDGE, rect, 2)
+        pygame.draw.circle(surface, self.lock_heat_color(door.lock), rect.center, 7)
+        pygame.draw.circle(surface, config.COLOR_DOOR_EDGE, rect.center, 7, 1)
+        if door.lock.jammed:
+            pygame.draw.line(surface, config.COLOR_TEMP_DANGER, (rect.centerx - 5, rect.centery - 5), (rect.centerx + 5, rect.centery + 5), 2)
+            pygame.draw.line(surface, config.COLOR_TEMP_DANGER, (rect.centerx - 5, rect.centery + 5), (rect.centerx + 5, rect.centery - 5), 2)
+
+    def draw_lock_cylinder(self, surface, center, radius: int, lock, time: float) -> None:
+        """Corte transversal: corpo de latão, folga dilatada e núcleo de aço com pinos.
+
+        A folga real é de micrômetros; aqui ela é exagerada (1 µm ≈ 0,6 px)
+        só para ficar visível.
+        """
+        gap_px = max(0, round(lock.gap_um * 0.6))
+        core_radius = radius - 22
+        pygame.draw.circle(surface, self.lock_heat_color(lock), center, radius)            # corpo de latão
+        pygame.draw.circle(surface, (25, 25, 28), center, core_radius + gap_px)            # folga
+        pygame.draw.circle(surface, config.COLOR_STEEL, center, core_radius)                # núcleo de aço
+        pygame.draw.circle(surface, _shade(config.COLOR_STEEL, 0.6), center, core_radius, 2)
+        for i in range(5):  # pinos
+            angle = -math.pi / 2 + (i - 2) * 0.32
+            inner = (center[0] + math.cos(angle) * (core_radius - 26), center[1] + math.sin(angle) * (core_radius - 26))
+            outer = (center[0] + math.cos(angle) * (core_radius + gap_px + 10), center[1] + math.sin(angle) * (core_radius + gap_px + 10))
+            pygame.draw.line(surface, _shade(config.COLOR_STEEL, 1.25), inner, outer, 5)
+        pygame.draw.rect(surface, (30, 30, 34), (center[0] - 5, center[1] - 18, 10, 36), border_radius=3)  # fenda da chave
+        pygame.draw.circle(surface, _shade(config.COLOR_BRASS, 0.55), center, radius, 3)
+        if lock.clec_timer > 0:  # pulso visual do "clec"
+            t = 1 - lock.clec_timer / config.LOCK_CLEC_FLASH
+            pygame.draw.circle(surface, config.COLOR_TEMP_IDEAL, center, round(radius + 6 + 30 * t), 3)
+        if lock.heating and not lock.jammed and not lock.unlocked:  # chama do maçarico
+            flicker = 0.75 + 0.25 * math.sin(time * 40)
+            tip = (center[0] - radius - 8, center[1])
+            pygame.draw.polygon(surface, (255, 170, 40), [(tip[0] - 46, center[1] - 9), tip, (tip[0] - 46, center[1] + 9)])
+            pygame.draw.polygon(surface, (120, 180, 255), [(tip[0] - 40, center[1] - 4), (tip[0] - 40 + 30 * flicker, center[1]), (tip[0] - 40, center[1] + 4)])
 
     # ------------------------------------------------------------------
     # Reagentes (hexágono com borda, cor por classe — GDD §6)

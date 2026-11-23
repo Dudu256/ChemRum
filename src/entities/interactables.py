@@ -2,7 +2,7 @@
 
 Etapa 2: armadilha de urso (dano físico) e nuvem tóxica (dano químico).
 Etapa 3: pontos de coleta contextuais, poça de H2SO4 e grade oxidada.
-Portas com fechadura térmica entram na Etapa 4.
+Etapa 4: porta pesada com fechadura emperrada (minigame térmico).
 
 Interface comum (usada pelo mundo, pelo jogo e pelo motor de química):
     update(dt, player, acoustics)   lógica por quadro
@@ -15,6 +15,7 @@ import pygame
 
 import config
 from src.entities.player import DamageType
+from src.systems.lockpick import ThermalLock
 
 ACTIVE = "ativo"
 REACTING = "reagindo"
@@ -250,6 +251,49 @@ class RustedGrate(ChemicalBarrier):
         return None if self.state == DONE else self.rect
 
     def edge_distance(self, point) -> float:
-        closest_x = min(max(point[0], self.rect.left), self.rect.right)
-        closest_y = min(max(point[1], self.rect.top), self.rect.bottom)
-        return pygame.Vector2(point).distance_to((closest_x, closest_y))
+        return rect_edge_distance(self.rect, point)
+
+
+def rect_edge_distance(rect: pygame.Rect, point) -> float:
+    closest_x = min(max(point[0], rect.left), rect.right)
+    closest_y = min(max(point[1], rect.top), rect.bottom)
+    return pygame.Vector2(point).distance_to((closest_x, closest_y))
+
+
+# ----------------------------------------------------------------------
+# Fechadura térmica (Etapa 4)
+# ----------------------------------------------------------------------
+class LockedDoor(Interactable):
+    """Porta pesada com fechadura oxidada. Exige maçarico para o minigame.
+
+    A fechadura continua esfriando mesmo com o jogador longe: sair do
+    minigame não "congela" a temperatura.
+    """
+    label = "Porta com fechadura emperrada"
+
+    def __init__(self, rect: pygame.Rect):
+        super().__init__(rect.center)
+        self.rect = pygame.Rect(rect)
+        self.lock = ThermalLock()
+
+    @property
+    def is_open(self) -> bool:
+        return self.lock.unlocked
+
+    @property
+    def interactive(self) -> bool:
+        return not self.is_open
+
+    @property
+    def prompt(self) -> str:
+        return f"Examinar fechadura: {self.label}"
+
+    @property
+    def blocking_rect(self):
+        return None if self.is_open else self.rect
+
+    def edge_distance(self, point) -> float:
+        return rect_edge_distance(self.rect, point)
+
+    def update(self, dt: float, player, acoustics) -> None:
+        self.lock.update(dt)

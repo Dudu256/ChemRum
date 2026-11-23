@@ -48,6 +48,12 @@
       "class": "material",
       "description": "Chapas de aço cobertas de ferrugem."
     },
+    "H2O": {
+      "name": "Água",
+      "formula": "H2O",
+      "class": "neutro",
+      "description": "Água de chuva acumulada; resfria metais rapidamente."
+    },
     "macarico": {
       "name": "Maçarico portátil",
       "formula": "Maçarico",
@@ -87,6 +93,11 @@
       "name": "Sucata metálica",
       "context": "industrial",
       "gives": {"sucata": 1}
+    },
+    "galao_agua": {
+      "name": "Galão de água",
+      "context": "ruinas",
+      "gives": {"H2O": 2}
     },
     "caixa_ferramentas": {
       "name": "Caixa de ferramentas",

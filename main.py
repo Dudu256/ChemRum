@@ -6,6 +6,8 @@ Etapa 2: pisos com acústica (anéis sonoros), vida/armadura com HUD,
 armadilhas de urso e nuvens tóxicas.
 Etapa 3: coleta contextual (E), inventário, painel de síntese (Tab/Q) e
 barreiras químicas (poça de H2SO4, grade oxidada).
+Etapa 4: porta com fechadura emperrada e minigame de dilatação térmica
+(estado LOCKPICK).
 """
 import sys
 
@@ -14,8 +16,9 @@ import pygame
 import config
 from src.core.asset_manager import AssetManager
 from src.core.game_state import SIMULATED_STATES, GameState, GameStateManager
-from src.entities.interactables import ChemicalBarrier, CollectionPoint, find_interaction_target
+from src.entities.interactables import ChemicalBarrier, CollectionPoint, LockedDoor, find_interaction_target
 from src.entities.player import Player, PlayerControls
+from src.systems import lockpick
 from src.systems.acoustics import AcousticsSystem
 from src.systems.chemistry import ChemistryEngine, Inventory
 from src.ui.hud import HUD
@@ -124,6 +127,8 @@ class Game:
         self.camera = Camera(config.VIRTUAL_WIDTH, config.VIRTUAL_HEIGHT, self.world.bounds)
         self.camera.snap_to(self.player.pos)
         self.interaction_target = None
+        self.lock_door = None   # porta aberta no minigame (estado LOCKPICK)
+        self.time = 0.0
         self.hud.messages.clear()
 
     # ------------------------------------------------------------------
@@ -146,12 +151,18 @@ class Game:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
                 self.handle_key(event.key)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                self.handle_click(self.display.window_to_virtual(event.pos))
+            elif event.type == pygame.MOUSEBUTTONDOWN:
+                if self.state.is_state(GameState.LOCKPICK):
+                    if event.button == 3:  # clique direito: torque (o esquerdo aquece, lido por quadro)
+                        self.lock_door.lock.apply_torque()
+                elif event.button == 1:
+                    self.handle_click(self.display.window_to_virtual(event.pos))
 
     def handle_key(self, key) -> None:
         crafting = self.state.is_state(GameState.CRAFTING)
-        if key == config.KEY_QUIT:
+        if self.state.is_state(GameState.LOCKPICK):
+            self.handle_lockpick_key(key)
+        elif key == config.KEY_QUIT:
             if crafting:
                 self.state.change(GameState.PLAYING)  # Esc fecha o painel primeiro
             else:
@@ -188,6 +199,72 @@ class Game:
             self.player.add_armor(1)
         elif key == config.KEY_DEBUG_HEAL:
             self.player.heal(1)
+        elif key == config.KEY_DEBUG_LOCK_KIT:
+            self.inventory.add("macarico", 1)
+            self.inventory.add("H2O", 2)
+            self.hud.push_message("Kit de teste: maçarico + 2 H₂O", config.COLOR_UI_MUTED)
+
+    # ------------------------------------------------------------------
+    # Fechadura térmica (LOCKPICK)
+    # ------------------------------------------------------------------
+    def start_lockpick(self, door: LockedDoor) -> None:
+        if self.inventory.count("macarico") == 0:
+            self.hud.push_message("Fechadura de latão emperrada pela oxidação. Precisa de: Maçarico", config.COLOR_UI_BAD)
+            return
+        self.lock_door = door
+        self.state.change(GameState.LOCKPICK)
+
+    def stop_lockpick(self) -> None:
+        if self.lock_door is not None:
+            self.lock_door.lock.heating = False
+        self.lock_door = None
+        if self.state.is_state(GameState.LOCKPICK):
+            self.state.change(GameState.PLAYING)
+
+    def handle_lockpick_key(self, key) -> None:
+        lock = self.lock_door.lock
+        if key == config.KEY_FULLSCREEN:
+            self.display.toggle_fullscreen()
+        elif key in config.KEYS_LOCK_EXIT:
+            self.stop_lockpick()
+        elif key in config.KEYS_LOCK_TORQUE:
+            lock.apply_torque()
+        elif key == config.KEY_LOCK_WATER:
+            if self.inventory.count("H2O") == 0:
+                self.hud.push_message("Sem água (H₂O) no inventário — aguarde esfriar", config.COLOR_UI_BAD)
+            else:
+                self.inventory.remove("H2O", 1)
+                lock.quench()
+
+    def lockpick_heating_held(self) -> bool:
+        keys = pygame.key.get_pressed()
+        return keys[config.KEY_LOCK_HEAT] or pygame.mouse.get_pressed()[0]
+
+    def process_lock_events(self) -> None:
+        """Converte eventos das fechaduras em sons (acústica) e mensagens."""
+        for door in self.world.interactables:
+            if not isinstance(door, LockedDoor):
+                continue
+            active = door is self.lock_door
+            for event in door.lock.pop_events():
+                if event == lockpick.CLEC:
+                    self.acoustics.emit(door.pos, config.LOCK_SOUND_CLEC, "clec")
+                elif event == lockpick.SLIP:
+                    self.acoustics.emit(door.pos, config.LOCK_SOUND_SLIP, "chave escorregou")
+                    self.hud.push_message("A chave escorregou — fora da zona ideal (180–240 °C)", config.COLOR_UI_BAD)
+                elif event == lockpick.JAM:
+                    self.acoustics.emit(door.pos, config.LOCK_SOUND_JAM, "molas travaram")
+                    self.hud.push_message("Superaquecida! As molas destemperaram e a tranca travou.", config.COLOR_UI_BAD)
+                elif event == lockpick.QUENCH:
+                    self.acoustics.emit(door.pos, 100, "vapor")
+                    self.hud.push_message(f"Ssss... a água resfria o latão (−{config.LOCK_WATER_COOLING:.0f} °C)", config.COLOR_UI_TEXT)
+                elif event == lockpick.UNJAM and active:
+                    self.hud.push_message("Fechadura resfriada — pode tentar de novo.", config.COLOR_UI_OK)
+                elif event == lockpick.OPEN:
+                    self.acoustics.emit(door.pos, config.LOCK_SOUND_OPEN, "porta destrancada")
+                    self.hud.push_message("Porta destrancada!", config.COLOR_UI_HIGHLIGHT)
+                    if active:
+                        self.stop_lockpick()
 
     # ------------------------------------------------------------------
     # Interação, coleta e síntese
@@ -196,6 +273,8 @@ class Game:
         target = find_interaction_target(self.player, self.world.interactables)
         if isinstance(target, CollectionPoint):
             self.collect(target)
+        elif isinstance(target, LockedDoor):
+            self.start_lockpick(target)
         elif isinstance(target, ChemicalBarrier):
             recipe, need = self.chemistry.best_recipe_for(target, self.player, self.inventory)
             if recipe is None:
@@ -251,9 +330,17 @@ class Game:
         )
 
     def update(self, dt: float) -> None:
-        self.player.update(dt, self.read_controls(), self.world)
+        self.time += dt
+        if self.state.is_state(GameState.LOCKPICK):
+            # Mãos ocupadas na fechadura: o jogador fica parado, o mundo segue.
+            self.lock_door.lock.heating = self.lockpick_heating_held()
+            controls = PlayerControls()
+        else:
+            controls = self.read_controls()
+        self.player.update(dt, controls, self.world)
         for obj in self.world.interactables:
             obj.update(dt, self.player, self.acoustics)
+        self.process_lock_events()
         self.acoustics.track_player(self.player, self.world)
         self.acoustics.update(dt)
         self.hud.update(dt)
@@ -273,8 +360,12 @@ class Game:
         self.assets.draw_toxic_clouds(canvas, self.camera, self.world)
 
         crafting = self.state.is_state(GameState.CRAFTING)
-        self.hud.draw(canvas, self.player, self.inventory, self.chemistry, self.interaction_target, crafting)
-        if self.show_debug and not crafting:
+        lockpicking = self.state.is_state(GameState.LOCKPICK)
+        target = None if lockpicking else self.interaction_target
+        self.hud.draw(canvas, self.player, self.inventory, self.chemistry, target, crafting)
+        if lockpicking:
+            self.hud.draw_lockpick(canvas, self.lock_door, self.inventory.count("H2O"), self.time)
+        if self.show_debug and not crafting and not lockpicking:
             self.assets.draw_debug(canvas, self.camera, self.world, self.player, self.debug_lines(), top=HUD.BOTTOM)
         if self.state.is_state(GameState.GAMEOVER):
             self.assets.draw_game_over(canvas)
@@ -295,7 +386,8 @@ class Game:
             lines.append(f"ultimo som: {last.source}{origin}  R = {last.radius:.0f} px")
         lines += [
             "WASD/setas mover | Shift correr | Ctrl/C esgueirar | Espaco pular",
-            "E/clique interagir | Tab/Q sintese | F5 +armadura | F6 +vida | F11 tela cheia",
+            "E/clique interagir | Tab/Q sintese | F11 tela cheia",
+            "teste: F5 +armadura | F6 +vida | F7 maçarico + 2 H2O",
         ]
         return lines
 
