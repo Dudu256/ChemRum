@@ -34,6 +34,31 @@ LOCK_PANEL_RECT = pygame.Rect(0, 0, 780, 440)
 LOCK_PANEL_RECT.center = (config.VIRTUAL_WIDTH // 2, 330)
 THERMO_MAX = 300.0  # °C no topo do termômetro
 
+# Atalhos dos itens nos painéis: 1-9, depois 0, depois Shift+1..9 (o mouse alcança todos).
+_DIGIT_KEYS = [pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5,
+               pygame.K_6, pygame.K_7, pygame.K_8, pygame.K_9]
+
+
+def item_key_label(index: int) -> str:
+    if index < 9:
+        return f"[{index + 1}]"
+    if index == 9:
+        return "[0]"
+    if index < 19:
+        return f"[⇧{index - 9}]"
+    return "[·]"  # só pelo clique
+
+
+def item_index_for_key(key, shift: bool = False):
+    """Índice do item para uma tecla (o inverso de item_key_label), ou None."""
+    if key == pygame.K_0 and not shift:
+        return 9
+    if key in _DIGIT_KEYS:
+        index = _DIGIT_KEYS.index(key)
+        return index + 10 if shift else index
+    return None
+
+
 # Ações devolvidas por hit_at() para cliques do mouse.
 ACTION_TOGGLE_ITEM = "toggle_item"      # bancada: marcar/desmarcar item
 ACTION_PREPARE_RECIPE = "prepare"       # bancada: preencher mistura de receita conhecida
@@ -199,7 +224,7 @@ class HUD:
         items = self.analysis_items(inventory)
         known = [r for r in chemistry.recipes_for_target(target.kind) if notebook.knows(r.id)]
 
-        rows = math.ceil(min(len(items), 9) / 2)
+        rows = math.ceil(len(items) / 2)
         choice_height = 28 if info.analysis_only or not items else 26 + rows * 28
         rect = ANALYSIS_RECT.copy()
         rect.height = (46 + (0 if info.analysis_only else 26) + len(info.properties) * 22
@@ -238,14 +263,14 @@ class HUD:
             a.text(surface, "Aplicar no obstáculo (o erro gasta uma dose):", (x, y), "bold")
             y += 26
             column_width = (rect.width - 40) // 2
-            for index, item_id in enumerate(items[:9]):
+            for index, item_id in enumerate(items):
                 col, row = index % 2, index // 2
                 cell = pygame.Rect(x + col * column_width, y + row * 28, column_width - 10, 26)
                 pygame.draw.rect(surface, (34, 42, 48), cell, border_radius=4)
                 self._hitboxes.append((cell, (ACTION_APPLY_ITEM, item_id)))
-                self._draw_item_label(surface, cell, f"[{index + 1}]", item_id, inventory.count(item_id), chemistry.items)
+                self._draw_item_label(surface, cell, item_key_label(index), item_id, inventory.count(item_id), chemistry.items)
             y += rows * 28
-        a.text(surface, "1-9 ou clique: aplicar   |   Esc / E: fechar", (rect.centerx, rect.bottom - 12), "small",
+        a.text(surface, "1-9, 0, Shift+1-9 ou clique: aplicar   |   Esc / E: fechar", (rect.centerx, rect.bottom - 12), "small",
                config.COLOR_UI_MUTED, "midbottom")
 
     def _draw_puzzle(self, surface, equation: str, center) -> None:
@@ -266,9 +291,10 @@ class HUD:
             box = pygame.Rect(x, cell.centery - 7, 14, 14)
             pygame.draw.rect(surface, config.COLOR_UI_HIGHLIGHT if selected else config.COLOR_UI_MUTED, box, 0 if selected else 1)
             x += 20
-        a.text(surface, key, (x, cell.top + 4), "small", config.COLOR_UI_MUTED)
-        a.draw_hexagon(surface, (x + 36, cell.centery), 7, items.item_class(item_id))
-        a.text(surface, items.formula(item_id), (x + 48, cell.top + 3), "bold")
+        key_width = a.text(surface, key, (x, cell.top + 4), "small", config.COLOR_UI_MUTED).width
+        icon_x = x + max(36, key_width + 12)  # rótulos longos ([⇧1]) empurram o ícone
+        a.draw_hexagon(surface, (icon_x, cell.centery), 7, items.item_class(item_id))
+        a.text(surface, items.formula(item_id), (icon_x + 12, cell.top + 3), "bold")
         a.text(surface, f"x{count}", (cell.right - 8, cell.top + 3), "bold", config.COLOR_UI_HIGHLIGHT, "topright")
 
     # ------------------------------------------------------------------
@@ -287,18 +313,18 @@ class HUD:
         x, y = rect.left + 14, rect.top + 10
         a.text(surface, "BANCADA PORTÁTIL — MISTURA LIVRE", (x, y), "title", config.COLOR_UI_BORDER)
         y += 32
-        a.text(surface, "Marque os itens da mistura (1-9 ou clique):", (x, y), "small", config.COLOR_UI_MUTED)
+        a.text(surface, "Marque os itens da mistura (1-9, 0, Shift+1-9 ou clique):", (x, y), "small", config.COLOR_UI_MUTED)
         y += 22
 
         if not items:
             a.text(surface, "(inventário vazio)", (x, y), "normal", config.COLOR_UI_MUTED)
         column_width = (rect.width - 28) // 2
-        for index, item_id in enumerate(items[:9]):
+        for index, item_id in enumerate(items):
             col, row = index % 2, index // 2
             cell = pygame.Rect(x + col * column_width, y + row * 28, column_width - 8, 26)
             pygame.draw.rect(surface, (34, 42, 48), cell, border_radius=4)
             self._hitboxes.append((cell, (ACTION_TOGGLE_ITEM, item_id)))
-            self._draw_item_label(surface, cell, f"[{index + 1}]", item_id, inventory.count(item_id), chemistry.items,
+            self._draw_item_label(surface, cell, item_key_label(index), item_id, inventory.count(item_id), chemistry.items,
                                   selected=item_id in selection)
         y += item_rows * 28 + 8
 

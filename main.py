@@ -39,14 +39,12 @@ from src.systems import lockpick
 from src.systems.acoustics import AcousticsSystem
 from src.systems.chemistry import ChemistryEngine, Inventory, Notebook
 from src.systems.scoring import ScoreSystem
-from src.ui.hud import ACTION_APPLY_ITEM, ACTION_PREPARE_RECIPE, ACTION_TOGGLE_ITEM, HUD
+from src.ui.hud import ACTION_APPLY_ITEM, ACTION_PREPARE_RECIPE, ACTION_TOGGLE_ITEM, HUD, item_index_for_key
 from src.ui.pause_menu import PauseMenu
 from src.world.camera import Camera
 from src.world.chunk_gen import SectorWorld
 from src.world.test_room import TestRoom
 
-NUMBER_KEYS = [pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5,
-               pygame.K_6, pygame.K_7, pygame.K_8, pygame.K_9]
 
 
 def enable_windows_dpi_awareness() -> None:
@@ -214,7 +212,7 @@ class Game:
             if event.type == pygame.QUIT:
                 self.running = False
             elif event.type == pygame.KEYDOWN:
-                self.handle_key(event.key)
+                self.handle_key(event.key, getattr(event, "mod", 0))  # eventos sintéticos podem não ter "mod"
             elif event.type == pygame.MOUSEMOTION and self.state.is_state(GameState.PAUSED):
                 self.pause_menu.handle_motion(self.display.window_to_virtual(event.pos))
             elif event.type == pygame.MOUSEBUTTONDOWN:
@@ -227,14 +225,14 @@ class Game:
                 elif event.button == 1:
                     self.handle_click(self.display.window_to_virtual(event.pos))
 
-    def handle_key(self, key) -> None:
+    def handle_key(self, key, mod: int = 0) -> None:
         crafting = self.state.is_state(GameState.CRAFTING)
         if self.state.is_state(GameState.PAUSED):
             self.run_menu_action(self.pause_menu.handle_key(key))
         elif self.state.is_state(GameState.LOCKPICK):
             self.handle_lockpick_key(key)
         elif self.state.is_state(GameState.ANALYZING):
-            self.handle_analysis_key(key)
+            self.handle_analysis_key(key, mod)
         elif key == config.KEY_PAUSE:
             if crafting:
                 self.close_bench()  # Esc fecha o painel primeiro
@@ -256,9 +254,9 @@ class Game:
                 self.close_bench()
             else:
                 self.state.change(GameState.CRAFTING)
-        elif crafting and key in NUMBER_KEYS:
+        elif crafting and item_index_for_key(key, bool(mod & pygame.KMOD_SHIFT)) is not None:
             items = self.hud.bench_items(self.inventory)
-            index = NUMBER_KEYS.index(key)
+            index = item_index_for_key(key, bool(mod & pygame.KMOD_SHIFT))
             if index < len(items):
                 self.toggle_bench_item(items[index])
         elif crafting and key in config.KEYS_BENCH_MIX:
@@ -568,14 +566,14 @@ class Game:
             self.hud.push_message(outcome.equation, config.COLOR_UI_HIGHLIGHT)
 
     # --- Ficha de análise (obstáculos) --------------------------------
-    def handle_analysis_key(self, key) -> None:
+    def handle_analysis_key(self, key, mod: int = 0) -> None:
+        index = item_index_for_key(key, bool(mod & pygame.KMOD_SHIFT))
         if key == config.KEY_FULLSCREEN:
             self.display.toggle_fullscreen()
         elif key in config.KEYS_LOCK_EXIT or key in config.KEYS_INTERACT:
             self.close_analysis()
-        elif key in NUMBER_KEYS:
+        elif index is not None:
             items = self.hud.analysis_items(self.inventory)
-            index = NUMBER_KEYS.index(key)
             if index < len(items):
                 self.apply_to_analysis_target(items[index])
 
