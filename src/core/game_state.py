@@ -1,14 +1,15 @@
 """Máquina de estados global do jogo.
 
-Na Etapa 1 só existe o estado PLAYING. Os demais estados previstos no GDD
-(PAUSED, CRAFTING, LOCKPICK, GAMEOVER) entram nas etapas em que forem
-necessários, conforme o Roteiro de Implantação.
+Os estados previstos no GDD entram nas etapas em que são necessários:
+PLAYING (Etapa 1), GAMEOVER (Etapa 2, quando a vida chega a 0),
+CRAFTING (Etapa 3), LOCKPICK (Etapa 4) e PAUSED (Etapa 7).
 """
 from enum import Enum, auto
 
 
 class GameState(Enum):
     PLAYING = auto()
+    GAMEOVER = auto()
 
 
 class GameStateManager:

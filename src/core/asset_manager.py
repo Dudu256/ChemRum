@@ -4,42 +4,190 @@ Hoje desenha apenas primitivas geométricas. Na Etapa 8 este é o único
 arquivo que muda para carregar sprites .png — a lógica do jogo nunca
 desenha nada diretamente.
 """
+import math
+import random
+
 import pygame
 
 import config
+from src.entities.interactables import BearTrap, ToxicCloud
 from src.entities.player import Posture
 from src.world.test_room import LOW_OBSTACLE, WALL
+
+
+def _blend(color_a, color_b, t: float):
+    return tuple(round(a + (b - a) * t) for a, b in zip(color_a, color_b))
+
+
+def _shade(color, factor: float):
+    return tuple(max(0, min(255, round(c * factor))) for c in color)
 
 
 class AssetManager:
     def __init__(self):
         self.debug_font = pygame.font.SysFont("consolas", 15)
+        self.big_font = pygame.font.SysFont("consolas", 64, bold=True)
+        self.medium_font = pygame.font.SysFont("consolas", 22)
         self._shadow_cache = {}
+        self._floor_cache = {}
+        self._cloud_phases = {}
+        self._overlay = None
+        self._icons = {}
 
     # ------------------------------------------------------------------
     # Cenário
     # ------------------------------------------------------------------
-    def draw_floor(self, surface: pygame.Surface, camera) -> None:
-        surface.fill(config.COLOR_FLOOR)
-        size = config.TILE_SIZE
+    def _build_floor_surface(self, world) -> pygame.Surface:
+        """Pré-renderiza o piso inteiro uma única vez (cada material com textura simples)."""
+        size = world.tile_size
+        surface = pygame.Surface((world.width, world.height))
+        rng = random.Random(42)  # padrão fixo: o piso não "cintila" entre execuções
+        for row in range(world.rows):
+            for col in range(world.cols):
+                material = world.floor[row][col]
+                base = config.FLOOR_TYPES[material]["color"]
+                rect = pygame.Rect(col * size, row * size, size, size)
+                pygame.draw.rect(surface, base, rect)
+                self._decorate_floor_tile(surface, rect, material, base, rng)
+                pygame.draw.rect(surface, _shade(base, 1.12), rect, 1)  # grade sutil
+        return surface
+
+    @staticmethod
+    def _decorate_floor_tile(surface, rect, material, base, rng) -> None:
+        if material == "grass":
+            for _ in range(7):  # tufos de grama alta
+                x = rect.left + rng.randint(4, rect.width - 4)
+                y = rect.top + rng.randint(8, rect.height - 2)
+                pygame.draw.line(surface, _shade(base, 1.35), (x, y), (x + rng.randint(-3, 3), y - 7), 2)
+        elif material == "dirt":
+            for _ in range(6):  # pedrinhas
+                x = rect.left + rng.randint(3, rect.width - 3)
+                y = rect.top + rng.randint(3, rect.height - 3)
+                pygame.draw.circle(surface, _shade(base, 0.8), (x, y), 2)
+        elif material == "concrete":
+            if rng.random() < 0.25:  # rachaduras ocasionais
+                x = rect.left + rng.randint(6, rect.width - 6)
+                y = rect.top + rng.randint(6, rect.height - 6)
+                pygame.draw.line(surface, _shade(base, 0.75), (x, y), (x + rng.randint(-12, 12), y + rng.randint(-12, 12)))
+        elif material == "metal":
+            inner = rect.inflate(-6, -6)
+            pygame.draw.rect(surface, _shade(base, 1.2), inner, 1)  # borda da chapa
+            for cx, cy in (inner.topleft, inner.topright, inner.bottomleft, inner.bottomright):
+                pygame.draw.circle(surface, _shade(base, 1.4), (cx, cy), 2)  # rebites
+
+    def draw_floor(self, surface: pygame.Surface, camera, world) -> None:
+        key = id(world)
+        if key not in self._floor_cache:
+            self._floor_cache = {key: self._build_floor_surface(world)}
+        surface.fill(config.COLOR_LETTERBOX)
         ox, oy = camera.offset
-        width, height = surface.get_size()
-        # Grade sutil: ajuda a perceber o deslocamento da câmera.
-        for x in range(-(ox % size), width, size):
-            pygame.draw.line(surface, config.COLOR_FLOOR_GRID, (x, 0), (x, height))
-        for y in range(-(oy % size), height, size):
-            pygame.draw.line(surface, config.COLOR_FLOOR_GRID, (0, y), (width, y))
+        surface.blit(self._floor_cache[key], (-ox, -oy))
 
     def draw_world(self, surface: pygame.Surface, camera, world) -> None:
         for rect, kind in world.visible_tiles(camera.view_rect):
             screen_rect = camera.rect_to_screen(rect)
             if kind == WALL:
                 pygame.draw.rect(surface, config.COLOR_WALL, screen_rect)
-                pygame.draw.rect(surface, config.COLOR_WALL_EDGE, screen_rect, 1)
+                top = pygame.Rect(screen_rect.left, screen_rect.top, screen_rect.width, 4)
+                pygame.draw.rect(surface, config.COLOR_WALL_EDGE, top)  # relevo: luz no topo
+                pygame.draw.rect(surface, config.COLOR_WALL_OUTLINE, screen_rect, 1)
             elif kind == LOW_OBSTACLE:
                 inner = screen_rect.inflate(-8, -8)
                 pygame.draw.rect(surface, config.COLOR_LOW_OBSTACLE, inner, border_radius=4)
                 pygame.draw.rect(surface, config.COLOR_LOW_OBSTACLE_EDGE, inner, 2, border_radius=4)
+
+    # ------------------------------------------------------------------
+    # Interativos (armadilhas, zonas tóxicas)
+    # ------------------------------------------------------------------
+    def _overlay_surface(self, size) -> pygame.Surface:
+        """Camada translúcida do tamanho do canvas, reaproveitada a cada quadro."""
+        if self._overlay is None or self._overlay.get_size() != size:
+            self._overlay = pygame.Surface(size, pygame.SRCALPHA)
+        self._overlay.fill((0, 0, 0, 0))
+        return self._overlay
+
+    def draw_interactables(self, surface, camera, world, debug: bool) -> None:
+        view = camera.view_rect.inflate(200, 200)
+        for obj in world.interactables:
+            if not view.collidepoint(obj.pos):
+                continue
+            if isinstance(obj, BearTrap):
+                self._draw_bear_trap(surface, camera, world, obj, debug)
+
+    def draw_toxic_clouds(self, surface, camera, world) -> None:
+        """Desenhadas depois do jogador: o gás fica "por cima" de quem está dentro."""
+        clouds = [obj for obj in world.interactables if isinstance(obj, ToxicCloud)]
+        view = camera.view_rect
+        clouds = [c for c in clouds if view.inflate(c.radius * 2, c.radius * 2).collidepoint(c.pos)]
+        if not clouds:
+            return
+        overlay = self._overlay_surface(surface.get_size())
+        for cloud in clouds:
+            points = [camera.world_to_screen(p) for p in self._cloud_outline(cloud)]
+            pulse = 0.5 + 0.5 * math.sin(cloud.time * 2.0 + cloud.seed)
+            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, round(55 + 25 * pulse)), points)
+            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 150), points, 2)
+        surface.blit(overlay, (0, 0))
+
+    def _cloud_outline(self, cloud, vertices: int = 16):
+        """Polígono irregular e ondulante em volta do raio de dano da nuvem."""
+        if cloud.seed not in self._cloud_phases:
+            rng = random.Random(cloud.seed * 7919)
+            self._cloud_phases[cloud.seed] = [(rng.uniform(0, math.tau), rng.uniform(0.8, 1.6)) for _ in range(vertices)]
+        points = []
+        for i, (phase, speed) in enumerate(self._cloud_phases[cloud.seed]):
+            angle = math.tau * i / vertices
+            r = cloud.radius * (0.92 + 0.14 * math.sin(cloud.time * speed + phase))
+            points.append((cloud.pos.x + math.cos(angle) * r, cloud.pos.y + math.sin(angle) * r))
+        return points
+
+    def _draw_bear_trap(self, surface, camera, world, trap, debug: bool) -> None:
+        center = camera.world_to_screen(trap.pos)
+        r = trap.radius
+        if trap.armed:
+            color = config.COLOR_BEAR_TRAP
+            floor = world.floor_at(trap.pos)
+            if floor == "grass" and not debug:
+                # Oculta na vegetação: quase da cor da grama.
+                color = _blend(color, config.FLOOR_TYPES["grass"]["color"], 0.72)
+            pygame.draw.circle(surface, color, center, r, 2)
+            for i in range(8):  # dentes da mandíbula
+                angle = math.tau * i / 8
+                outer = (center[0] + math.cos(angle) * r, center[1] + math.sin(angle) * r)
+                inner = (center[0] + math.cos(angle) * (r - 6), center[1] + math.sin(angle) * (r - 6))
+                pygame.draw.line(surface, color, outer, inner, 2)
+            pygame.draw.circle(surface, color, center, 3)
+        else:
+            # Disparada: mandíbulas fechadas, bem visível.
+            jaw = pygame.Rect(0, 0, r * 2, 8)
+            jaw.center = center
+            pygame.draw.rect(surface, config.COLOR_BEAR_TRAP_SPRUNG, jaw, border_radius=3)
+            pygame.draw.rect(surface, config.COLOR_BEAR_TRAP, jaw, 1, border_radius=3)
+        if debug:
+            pygame.draw.circle(surface, config.COLOR_DEBUG, center, r, 1)
+
+    # ------------------------------------------------------------------
+    # Som (anel translúcido expansível — Roteiro Etapa 2)
+    # ------------------------------------------------------------------
+    def draw_sound_events(self, surface, camera, events) -> None:
+        view = camera.view_rect
+        visible = [e for e in events if view.inflate(e.radius * 2, e.radius * 2).collidepoint(e.pos)]
+        if not visible:
+            return
+        overlay = self._overlay_surface(surface.get_size())
+        rings = []
+        for event in visible:
+            eased = 1 - (1 - event.progress) ** 3  # expande rápido e desacelera
+            radius = round(event.radius * eased)
+            if radius < 2:
+                continue
+            fade = 1 - event.progress
+            rings.append((camera.world_to_screen(event.pos), radius, fade))
+        for center, radius, fade in rings:  # preenchimentos primeiro...
+            pygame.draw.circle(overlay, (*config.COLOR_SOUND_RING, round(22 * fade)), center, radius)
+        for center, radius, fade in rings:  # ...contornos por cima
+            pygame.draw.circle(overlay, (*config.COLOR_SOUND_RING, round(190 * fade)), center, radius, 2)
+        surface.blit(overlay, (0, 0))
 
     # ------------------------------------------------------------------
     # Jogador
@@ -59,12 +207,16 @@ class AssetManager:
         shadow = self._shadow(player.radius)
         surface.blit(shadow, shadow.get_rect(center=(ground_x, ground_y + player.radius // 2)))
 
+        # Pisca durante os i-frames após levar dano.
+        if player.invulnerable and int(player.invulnerable_timer * 12) % 2 == 0:
+            return
+
         # Corpo sobe e cresce levemente no ápice do pulo.
         body_radius = round(player.radius * (1 + 0.25 * lift / config.JUMP_HEIGHT))
         center = (ground_x, ground_y - round(lift))
         color = config.COLOR_PLAYER
         if player.posture is Posture.SNEAK:
-            color = tuple(int(c * 0.7) for c in color)  # agachado: tom mais escuro
+            color = _shade(color, 0.7)  # agachado: tom mais escuro
         pygame.draw.circle(surface, color, center, body_radius)
 
         tip = (
@@ -74,14 +226,66 @@ class AssetManager:
         pygame.draw.line(surface, config.COLOR_PLAYER_DIRECTION, center, tip, 3)
 
     # ------------------------------------------------------------------
-    # Depuração (F3)
+    # Ícones do HUD (corações e placas de armadura)
     # ------------------------------------------------------------------
-    def draw_debug(self, surface: pygame.Surface, camera, world, player, lines) -> None:
+    def _make_heart(self, color) -> pygame.Surface:
+        icon = pygame.Surface((26, 24), pygame.SRCALPHA)
+        for outline, grow in ((True, 1), (False, 0)):
+            c = config.COLOR_ICON_OUTLINE if outline else color
+            pygame.draw.circle(icon, c, (7, 8), 6 + grow)
+            pygame.draw.circle(icon, c, (19, 8), 6 + grow)
+            pygame.draw.polygon(icon, c, [(1 - grow, 10), (25 + grow, 10), (13, 23 + grow)])
+        return icon
+
+    def _make_shield(self, color) -> pygame.Surface:
+        icon = pygame.Surface((22, 24), pygame.SRCALPHA)
+        shape = [(2, 3), (11, 0), (20, 3), (20, 12), (11, 23), (2, 12)]
+        pygame.draw.polygon(icon, color, shape)
+        pygame.draw.polygon(icon, config.COLOR_ICON_OUTLINE, shape, 2)
+        return icon
+
+    def icon(self, name: str) -> pygame.Surface:
+        if not self._icons:
+            self._icons = {
+                "heart_full": self._make_heart(config.COLOR_HEART),
+                "heart_empty": self._make_heart(config.COLOR_HEART_EMPTY),
+                "armor_full": self._make_shield(config.COLOR_ARMOR),
+                "armor_empty": self._make_shield(config.COLOR_ARMOR_EMPTY),
+            }
+        return self._icons[name]
+
+    def draw_meter_icon(self, surface, kind: str, pos, fill: float) -> None:
+        """Desenha um ícone cheio, vazio ou pela metade (fill entre 0 e 1)."""
+        empty = self.icon(f"{kind}_empty")
+        surface.blit(empty, pos)
+        if fill <= 0:
+            return
+        full = self.icon(f"{kind}_full")
+        width = round(full.get_width() * min(1.0, fill))
+        surface.blit(full, pos, pygame.Rect(0, 0, width, full.get_height()))
+
+    # ------------------------------------------------------------------
+    # Telas e depuração
+    # ------------------------------------------------------------------
+    def draw_game_over(self, surface: pygame.Surface) -> None:
+        shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 170))
+        surface.blit(shade, (0, 0))
+        cx, cy = surface.get_width() // 2, surface.get_height() // 2
+        title = self.big_font.render("GAME OVER", True, config.COLOR_GAMEOVER_TEXT)
+        hint = self.medium_font.render("Pressione R para reiniciar", True, config.COLOR_DEBUG_TEXT)
+        surface.blit(title, title.get_rect(center=(cx, cy - 20)))
+        surface.blit(hint, hint.get_rect(center=(cx, cy + 40)))
+
+    def draw_debug(self, surface: pygame.Surface, camera, world, player, lines, top: int = 8) -> None:
         for rect in world.solid_rects_near(player.pos, player.radius * 3, include_low=True):
             pygame.draw.rect(surface, config.COLOR_DEBUG_NEAR, camera.rect_to_screen(rect), 1)
         pygame.draw.circle(surface, config.COLOR_DEBUG, camera.world_to_screen(player.pos), player.radius, 1)
+        for obj in world.interactables:
+            if isinstance(obj, ToxicCloud):
+                pygame.draw.circle(surface, config.COLOR_DEBUG, camera.world_to_screen(obj.pos), round(obj.radius), 1)
 
-        y = 8
+        y = top
         for text in lines:
             label = self.debug_font.render(text, True, config.COLOR_DEBUG_TEXT)
             backdrop = pygame.Surface((label.get_width() + 8, label.get_height() + 2), pygame.SRCALPHA)

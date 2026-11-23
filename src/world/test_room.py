@@ -1,8 +1,8 @@
 """Sala de testes estática (sandbox) das Etapas 1 a 5.
 
 Será substituída pelo gerador de setores (chunk_gen.py) na Etapa 6. A
-interface pública (bounds, spawn, resolve_circle, visible_tiles) é a mesma
-que o gerador de setores deverá oferecer.
+interface pública (bounds, spawn, resolve_circle, visible_tiles, floor_at,
+interactables) é a mesma que o gerador de setores deverá oferecer.
 
 Legenda do mapa:
     #  parede (bloqueia sempre)
@@ -13,6 +13,7 @@ Legenda do mapa:
 import pygame
 
 import config
+from src.entities.interactables import BearTrap, ToxicCloud
 from src.world.collision import circle_rect_push, resolve_circle_vs_rects
 
 WALL = "#"
@@ -49,9 +50,24 @@ ROOM_LAYOUT = [
     "########################################",
 ]
 
+# Matriz de pisos (Roteiro Etapa 2): zonas em tiles (piso, coluna, linha,
+# largura, altura), aplicadas em ordem sobre o piso padrão (concreto).
+FLOOR_ZONES = [
+    ("dirt", 1, 1, 11, 7),       # área inicial: terra batida
+    ("grass", 12, 1, 11, 7),     # grama alta (com armadilhas escondidas)
+    ("metal", 12, 8, 11, 8),     # chapas metálicas
+    ("metal", 24, 14, 15, 2),    # faixa de chapas na sala da direita
+    ("grass", 1, 17, 38, 8),     # área de baixo: grama alta
+    ("dirt", 1, 19, 38, 2),      # trilha de terra cortando a grama
+]
+
+# Perigos (centro em tiles; podem ter frações).
+BEAR_TRAPS = [(16.5, 3.5), (20.5, 6.5), (8.5, 22.5), (22.5, 23.5), (30.5, 17.5)]
+TOXIC_CLOUDS = [((31.0, 5.0), 70), ((5.5, 13.5), 55)]  # (centro, raio em px)
+
 
 class TestRoom:
-    def __init__(self, layout=ROOM_LAYOUT):
+    def __init__(self, layout=ROOM_LAYOUT, floor_zones=FLOOR_ZONES):
         widths = {len(row) for row in layout}
         if len(widths) != 1:
             raise ValueError("Todas as linhas do mapa precisam ter o mesmo tamanho")
@@ -74,6 +90,31 @@ class TestRoom:
                 )
                 row = row.replace(SPAWN, FLOOR)
             self.tiles.append(row)
+
+        self.floor = [[config.DEFAULT_FLOOR] * self.cols for _ in range(self.rows)]
+        for material, col, row, width, height in floor_zones:
+            if material not in config.FLOOR_TYPES:
+                raise ValueError(f"Piso desconhecido: {material}")
+            for r in range(row, min(row + height, self.rows)):
+                for c in range(col, min(col + width, self.cols)):
+                    self.floor[r][c] = material
+
+        size = self.tile_size
+        self.interactables = [BearTrap((x * size, y * size)) for x, y in BEAR_TRAPS]
+        self.interactables += [ToxicCloud((x * size, y * size), r) for (x, y), r in TOXIC_CLOUDS]
+
+    # ------------------------------------------------------------------
+    # Pisos
+    # ------------------------------------------------------------------
+    def floor_at(self, pos) -> str:
+        col = int(pos[0] // self.tile_size)
+        row = int(pos[1] // self.tile_size)
+        if 0 <= col < self.cols and 0 <= row < self.rows:
+            return self.floor[row][col]
+        return config.DEFAULT_FLOOR
+
+    def floor_coefficient_at(self, pos) -> float:
+        return config.FLOOR_TYPES[self.floor_at(pos)]["k"]
 
     # ------------------------------------------------------------------
     # Consulta de tiles

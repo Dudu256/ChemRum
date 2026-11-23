@@ -47,6 +47,49 @@ JUMP_HEIGHT = 14       # px — apenas visual (sombra/escala)
 JUMP_COOLDOWN = 0.15   # s após aterrissar antes de novo pulo
 
 # ---------------------------------------------------------------------------
+# Vida e armadura (GDD §3 e Roteiro Etapa 2)
+# ---------------------------------------------------------------------------
+PLAYER_MAX_LIFE = 5.0       # unidades discretas (corações)
+PLAYER_MAX_ARMOR = 3.0      # placas de armadura
+PLAYER_START_ARMOR = 0.0    # começa sem armadura (tecla de teste F5 adiciona)
+INVULNERABILITY_TIME = 1.0  # s de i-frames após sofrer dano
+
+# ---------------------------------------------------------------------------
+# Pisos e acústica (GDD §5 — R_som = R_base · k_piso · k_postura)
+# ---------------------------------------------------------------------------
+SOUND_BASE_RADIUS = 120.0   # R_base em px virtuais
+
+FLOOR_TYPES = {
+    "grass":    {"label": "Grama Alta",     "k": 0.4, "color": (50, 82, 44)},
+    "dirt":     {"label": "Terra Batida",   "k": 0.8, "color": (88, 70, 52)},
+    "concrete": {"label": "Concreto",       "k": 1.3, "color": (42, 44, 46)},
+    "metal":    {"label": "Chapa Metálica", "k": 2.2, "color": (84, 96, 108)},
+}
+DEFAULT_FLOOR = "concrete"
+
+SOUND_K_SNEAK = 0.4
+SOUND_K_WALK = 1.0
+SOUND_K_RUN = 1.8
+SOUND_K_JUMP = 2.0  # aplicado na aterrissagem do pulo
+
+# Distância percorrida (px) entre dois passos, por postura.
+STRIDE_SNEAK = 30.0
+STRIDE_WALK = 44.0
+STRIDE_RUN = 60.0
+
+SOUND_RING_DURATION = 0.6  # s que o anel leva para expandir e sumir
+
+# ---------------------------------------------------------------------------
+# Perigos da sala de testes (GDD §3)
+# ---------------------------------------------------------------------------
+BEAR_TRAP_RADIUS = 14
+BEAR_TRAP_DAMAGE = 1.0            # dano físico: consome armadura primeiro
+BEAR_TRAP_SOUND_RADIUS = 260.0    # estalo metálico ao disparar
+TOXIC_CLOUD_MIN_RADIUS = 40
+TOXIC_CLOUD_MAX_RADIUS = 80
+TOXIC_DAMAGE = 0.5                # dano químico leve: ignora armadura
+
+# ---------------------------------------------------------------------------
 # Câmera
 # ---------------------------------------------------------------------------
 CAMERA_SMOOTHING = 8.0  # quanto maior, mais rápido a câmera alcança o jogador
@@ -60,10 +103,21 @@ COLOR_FLOOR_GRID = (46, 51, 49)
 COLOR_PLAYER = (45, 130, 220)          # Azul Cobalto
 COLOR_PLAYER_DIRECTION = (230, 240, 255)
 COLOR_WALL = (70, 75, 80)              # Cinza Ardósia
-COLOR_WALL_EDGE = (95, 100, 106)
+COLOR_WALL_EDGE = (105, 110, 116)      # luz no topo do bloco
+COLOR_WALL_OUTLINE = (28, 30, 33)
 COLOR_LOW_OBSTACLE = (92, 84, 70)      # entulho/troncos baixos (puláveis)
 COLOR_LOW_OBSTACLE_EDGE = (120, 110, 92)
 COLOR_SHADOW = (0, 0, 0, 90)
+COLOR_TOXIC = (120, 255, 60)           # Verde Neon (zona tóxica)
+COLOR_BEAR_TRAP = (150, 150, 145)
+COLOR_BEAR_TRAP_SPRUNG = (110, 60, 55)
+COLOR_SOUND_RING = (220, 230, 255)
+COLOR_HEART = (220, 50, 60)
+COLOR_HEART_EMPTY = (60, 30, 34)
+COLOR_ARMOR = (175, 185, 200)
+COLOR_ARMOR_EMPTY = (50, 55, 62)
+COLOR_ICON_OUTLINE = (15, 15, 18)
+COLOR_GAMEOVER_TEXT = (230, 70, 70)
 COLOR_DEBUG = (255, 70, 70)
 COLOR_DEBUG_NEAR = (255, 200, 60)
 COLOR_DEBUG_TEXT = (230, 230, 230)
@@ -81,3 +135,8 @@ KEY_JUMP = pygame.K_SPACE
 KEY_DEBUG = pygame.K_F3
 KEY_FULLSCREEN = pygame.K_F11
 KEY_QUIT = pygame.K_ESCAPE  # provisório: vira o Menu de Pausa na Etapa 7
+KEY_RESTART = pygame.K_r    # reinicia após Game Over
+
+# Teclas de teste (somente com DEBUG_MODE = True)
+KEY_DEBUG_ADD_ARMOR = pygame.K_F5
+KEY_DEBUG_HEAL = pygame.K_F6

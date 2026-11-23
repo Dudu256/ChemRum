@@ -1,7 +1,9 @@
-"""Jogador: movimento omnidirecional, posturas, pulo e colisão deslizante.
+"""Jogador: movimento omnidirecional, posturas, pulo, colisão deslizante,
+vida discreta e armadura.
 
 Apenas lógica — o desenho fica no AssetManager (GDD §6: física desacoplada
-da renderização). Vida, armadura e ruído dos passos entram na Etapa 2.
+da renderização). O ruído dos passos é calculado pelo sistema de acústica,
+que lê `distance_moved` e `just_landed` a cada quadro.
 """
 import math
 from dataclasses import dataclass, field
@@ -16,6 +18,11 @@ class Posture(Enum):
     SNEAK = "esgueirar"
     WALK = "caminhar"
     RUN = "correr"
+
+
+class DamageType(Enum):
+    PHYSICAL = "fisico"    # armadilhas, zumbis, estilhaços: armadura absorve primeiro
+    CHEMICAL = "quimico"   # gases tóxicos: ignora armadura (GDD §3)
 
 
 SPEED_MULTIPLIER = {
@@ -46,6 +53,50 @@ class Player:
         self.jump_cooldown = 0.0
         self.takeoff_pos = pygame.Vector2(self.pos)
 
+        # Informações do último quadro, lidas pela acústica.
+        self.distance_moved = 0.0
+        self.just_landed = False
+
+        # Sobrevivência (GDD §3)
+        self.max_life = config.PLAYER_MAX_LIFE
+        self.life = config.PLAYER_MAX_LIFE
+        self.max_armor = config.PLAYER_MAX_ARMOR
+        self.armor = config.PLAYER_START_ARMOR
+        self.invulnerable_timer = 0.0
+
+    # ------------------------------------------------------------------
+    # Vida e armadura
+    # ------------------------------------------------------------------
+    @property
+    def is_dead(self) -> bool:
+        return self.life <= 0
+
+    @property
+    def invulnerable(self) -> bool:
+        return self.invulnerable_timer > 0
+
+    def take_damage(self, amount: float, damage_type: DamageType) -> bool:
+        """Aplica dano respeitando i-frames. Devolve True se o dano foi aplicado.
+
+        Dano físico é descontado primeiro da armadura; dano químico vai
+        direto para a vida.
+        """
+        if self.invulnerable or self.is_dead or amount <= 0:
+            return False
+        if damage_type is DamageType.PHYSICAL:
+            absorbed = min(self.armor, amount)
+            self.armor -= absorbed
+            amount -= absorbed
+        self.life = max(0.0, self.life - amount)
+        self.invulnerable_timer = config.INVULNERABILITY_TIME
+        return True
+
+    def heal(self, amount: float) -> None:
+        self.life = min(self.max_life, self.life + amount)
+
+    def add_armor(self, amount: float) -> None:
+        self.armor = min(self.max_armor, self.armor + amount)
+
     # ------------------------------------------------------------------
     # Estado derivado
     # ------------------------------------------------------------------
@@ -69,12 +120,18 @@ class Player:
     # Atualização
     # ------------------------------------------------------------------
     def update(self, dt: float, controls: PlayerControls, world) -> None:
+        start = pygame.Vector2(self.pos)
+        self.just_landed = False
+        self.invulnerable_timer = max(0.0, self.invulnerable_timer - dt)
+
         self._update_facing(controls)
         self._update_posture(controls)
         self._update_jump_start(dt, controls)
         self._update_velocity(dt, controls)
         self._move(self.vel * dt, world)
         self._update_jump_end(dt, world)
+
+        self.distance_moved = self.pos.distance_to(start)
 
     def _update_facing(self, controls: PlayerControls) -> None:
         if controls.aim is not None:
@@ -144,6 +201,7 @@ class Player:
         if self.jump_timer <= 0:
             self.jump_timer = 0.0
             self.jump_cooldown = config.JUMP_COOLDOWN
+            self.just_landed = True
             # Pulo curto demais (ex.: esgueirando) aterrissa em cima do entulho:
             # o jogador não passa e volta ao ponto de decolagem.
             if world.circle_collides(self.pos, self.radius, include_low=True):
