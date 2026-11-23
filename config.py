@@ -165,6 +165,36 @@ TREE_EDGE = (12, 28, 15)
 TREE_TRUNK = (70, 52, 36)
 
 # ---------------------------------------------------------------------------
+# Mapa infinito por setores (GDD §4 e Roteiro Etapa 6)
+# ---------------------------------------------------------------------------
+WORLD_SEED = None          # None = semente aleatória a cada partida (salva na Etapa 7)
+SECTOR_COLS = 42           # 6 da faixa do portão + 3 células de 12
+SECTOR_ROWS = 24           # 2 células de 12
+SECTOR_GATE_STRIP = 6      # colunas da faixa de entrada (onde fica o gargalo)
+SECTOR_CELL = 12
+SECTOR_MAIN_ROW = 6        # linha do corredor que liga um setor ao próximo
+ZOMBIES_FROM_SECTOR = 3    # zumbis só a partir do Setor 3
+MAX_ROAMING_ZOMBIES = 4
+SECTOR_BANNER_TIME = 4.5   # s do aviso discreto de setor
+
+# Distribuição dos desafios secundários (GDD §4: 60% química, 25% armadilhas, 15% zumbis)
+CHALLENGE_WEIGHTS = {"chemical": 60, "traps": 25, "zombie": 15}
+
+# ---------------------------------------------------------------------------
+# Pontuação (GDD §4)
+# ---------------------------------------------------------------------------
+SCORE_PER_REAGENT = 10          # por unidade coletada
+SCORE_REACTION_COMPLETE = 100   # obstáculo neutralizado/dissolvido por completo
+SCORE_REACTION_PARTIAL = 30
+SCORE_SYNTHESIS = 60
+SCORE_DISCOVERY = 50            # primeira vez que uma reação entra no caderno
+SCORE_UNLOCK = 120              # fechadura térmica aberta
+SCORE_UNLOCK_NO_OVERHEAT = 2.0  # multiplicador por abrir sem superaquecer
+SCORE_PER_SECTOR = 250          # x número do setor alcançado
+EFFICIENCY_STEP = 0.25          # +0,25 no multiplicador a cada ação limpa
+EFFICIENCY_MAX = 3.0            # desperdício (reagente errado, mistura perigosa, trava) zera para 1,0
+
+# ---------------------------------------------------------------------------
 # Câmera
 # ---------------------------------------------------------------------------
 CAMERA_SMOOTHING = 8.0  # quanto maior, mais rápido a câmera alcança o jogador
@@ -180,6 +210,8 @@ COLOR_PLAYER_DIRECTION = (230, 240, 255)
 COLOR_WALL = (70, 75, 80)              # Cinza Ardósia
 COLOR_WALL_EDGE = (105, 110, 116)      # luz no topo do bloco
 COLOR_WALL_OUTLINE = (28, 30, 33)
+COLOR_CAR = (96, 62, 48)               # carcaça de carro enferrujado (sólido, opaco)
+COLOR_CAR_GLASS = (60, 72, 80)
 COLOR_LOW_OBSTACLE = (92, 84, 70)      # entulho/troncos baixos (puláveis)
 COLOR_LOW_OBSTACLE_EDGE = (120, 110, 92)
 COLOR_SHADOW = (0, 0, 0, 90)

@@ -12,6 +12,11 @@ Revisão da química (descoberta): ficha de análise com equação lacunada
 (estado ANALYZING), bancada de mistura livre e caderno de reações.
 Etapa 5: zumbis com FSM (patrulha, suspeita, perseguição, busca), cone de
 visão com raycasting 2D e audição dos sons gerados pelo jogador.
+Etapa 6: mapa infinito por setores (tool-gating), aviso de setor e pontuação.
+
+Uso:  python main.py              mapa infinito (semente aleatória)
+      python main.py --seed 42    mapa infinito reproduzível
+      python main.py --sandbox    sala de testes das Etapas 1-5
 """
 import sys
 
@@ -27,8 +32,10 @@ from src.entities.player import Player, PlayerControls
 from src.systems import lockpick
 from src.systems.acoustics import AcousticsSystem
 from src.systems.chemistry import ChemistryEngine, Inventory, Notebook
+from src.systems.scoring import ScoreSystem
 from src.ui.hud import ACTION_APPLY_ITEM, ACTION_PREPARE_RECIPE, ACTION_TOGGLE_ITEM, HUD
 from src.world.camera import Camera
+from src.world.chunk_gen import SectorWorld
 from src.world.test_room import TestRoom
 
 NUMBER_KEYS = [pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5,
@@ -109,7 +116,8 @@ class Display:
 
 
 class Game:
-    def __init__(self):
+    def __init__(self, sandbox: bool = False, seed: int = None):
+        """sandbox=True usa a sala de testes fixa em vez do mapa infinito."""
         enable_windows_dpi_awareness()
         pygame.init()
         self.display = Display()
@@ -118,6 +126,9 @@ class Game:
         self.hud = HUD(self.assets)
         self.chemistry = ChemistryEngine()  # carrega e valida items.json/recipes.json
 
+        self.sandbox = sandbox
+        self.seed = seed if seed is not None else config.WORLD_SEED
+        self.best_score = 0
         self.running = True
         self.show_debug = False
         self.zombies_enabled = True   # F8 (teste) desliga os zumbis
@@ -127,7 +138,11 @@ class Game:
     def reset_run(self) -> None:
         """(Re)cria tudo o que pertence a uma partida."""
         self.state = GameStateManager(GameState.PLAYING)
-        self.world = TestRoom(items=self.chemistry.items)
+        if self.sandbox:
+            self.world = TestRoom(items=self.chemistry.items)
+        else:
+            self.world = SectorWorld(self.chemistry, self.seed)
+        self.score = ScoreSystem(best=self.best_score)
         self.player = Player(self.world.spawn)
         self.inventory = Inventory(self.chemistry.items)
         self.acoustics = AcousticsSystem()
@@ -140,6 +155,16 @@ class Game:
         self.lock_door = None            # porta aberta no minigame (estado LOCKPICK)
         self.time = 0.0
         self.hud.messages.clear()
+        self.hud.show_banner(self.sector_title(1))
+
+    def sector_title(self, index: int) -> str:
+        if self.sandbox:
+            return "SALA DE TESTES"
+        return f"SETOR {index:02d} — {self.world.sector_name(index)}"
+
+    @property
+    def current_sector(self) -> int:
+        return self.world.sector_index_at(self.player.pos)
 
     # ------------------------------------------------------------------
     # Loop principal
@@ -289,6 +314,7 @@ class Game:
                 elif event == lockpick.JAM:
                     self.acoustics.emit(door.pos, config.LOCK_SOUND_JAM, "molas travaram")
                     self.hud.push_message("Superaquecida! As molas destemperaram e a tranca travou.", config.COLOR_UI_BAD)
+                    self.score.waste()
                 elif event == lockpick.QUENCH:
                     self.acoustics.emit(door.pos, 100, "vapor")
                     self.hud.push_message(f"Ssss... a água resfria o latão (−{config.LOCK_WATER_COOLING:.0f} °C)", config.COLOR_UI_TEXT)
@@ -297,6 +323,8 @@ class Game:
                 elif event == lockpick.OPEN:
                     self.acoustics.emit(door.pos, config.LOCK_SOUND_OPEN, "porta destrancada")
                     self.hud.push_message("Porta destrancada!", config.COLOR_UI_HIGHLIGHT)
+                    bonus = 1.0 if door.lock.overheated_once else config.SCORE_UNLOCK_NO_OVERHEAT
+                    self.score.clean_action(config.SCORE_UNLOCK * bonus, "fechadura" if bonus == 1 else "sem superaquecer")
                     if active:
                         self.stop_lockpick()
 
@@ -321,6 +349,15 @@ class Game:
         items = self.chemistry.items
         listed = ", ".join(f"+{qty} {items.formula(i)}" for i, qty in gained.items())
         self.hud.push_message(f"{point.name}: {listed}", config.COLOR_UI_OK)
+        self.score.add(config.SCORE_PER_REAGENT * sum(gained.values()))
+
+    def score_outcome(self, outcome, base_points: float) -> None:
+        if outcome.success:
+            self.score.clean_action(base_points)
+        elif outcome.wasted:
+            self.score.waste()
+        if outcome.discovered:
+            self.score.add(config.SCORE_DISCOVERY, "descoberta")
 
     def show_outcome(self, outcome) -> None:
         """Explicação do que aconteceu + a equação da reação ocorrida."""
@@ -349,6 +386,8 @@ class Game:
         if outcome.discovered:
             self.hud.push_message(f"Nova reação no caderno: {outcome.recipe.name}", config.COLOR_UI_HIGHLIGHT)
         self.show_outcome(outcome)
+        base = config.SCORE_REACTION_COMPLETE if outcome.completed else config.SCORE_REACTION_PARTIAL
+        self.score_outcome(outcome, base)
         if outcome.completed:
             self.close_analysis()
 
@@ -367,6 +406,7 @@ class Game:
     def mix_bench(self) -> None:
         outcome = self.chemistry.mix(self.bench_selection, self.player, self.inventory, self.acoustics, self.notebook)
         self.show_outcome(outcome)
+        self.score_outcome(outcome, config.SCORE_SYNTHESIS)
         # Remove da seleção o que acabou no inventário.
         self.bench_selection = [i for i in self.bench_selection if self.inventory.count(i) > 0]
         if outcome.success:
@@ -419,10 +459,22 @@ class Game:
         if self.player.life + self.player.armor < vitality:
             self.on_player_hurt()
         self.hud.update(dt)
+        self.score.update(dt)
+        self.update_sector_progress()
+        self.camera.world_bounds = self.world.bounds   # o mundo cresce à medida que se avança
         self.camera.update(dt, self.player.pos)
         self.interaction_target = find_interaction_target(self.player, self.world.interactables)
         if self.player.is_dead:
             self.state.change(GameState.GAMEOVER)
+
+    def update_sector_progress(self) -> None:
+        """Ao cruzar a fronteira de um setor novo: aviso discreto + pontos (sem pausar)."""
+        if not hasattr(self.world, "update_progress"):
+            return  # sala de testes
+        reached = self.world.update_progress(self.player.pos)
+        if reached is not None:
+            self.hud.show_banner(self.sector_title(reached))
+            self.score.add(config.SCORE_PER_SECTOR * reached, f"setor {reached:02d}")
 
     def on_player_hurt(self) -> None:
         """Levar dano tira as mãos da fechadura/da ficha: o jogador precisa poder fugir."""
@@ -448,8 +500,9 @@ class Game:
         lockpicking = self.state.is_state(GameState.LOCKPICK)
         analyzing = self.state.is_state(GameState.ANALYZING)
         target = None if lockpicking or analyzing else self.interaction_target
+        sector_label = "SALA DE TESTES" if self.sandbox else f"SETOR {self.current_sector:02d}"
         self.hud.draw(canvas, self.player, self.inventory, self.chemistry, self.notebook, target,
-                      self.bench_selection if crafting else None)
+                      self.bench_selection if crafting else None, self.score, sector_label)
         if analyzing:
             self.hud.draw_analysis(canvas, self.analysis_target, self.chemistry, self.inventory, self.notebook)
         if lockpicking:
@@ -457,7 +510,9 @@ class Game:
         if self.show_debug and not (crafting or lockpicking or analyzing):
             self.assets.draw_debug(canvas, self.camera, self.world, self.player, self.debug_lines(), top=HUD.BOTTOM)
         if self.state.is_state(GameState.GAMEOVER):
-            self.assets.draw_game_over(canvas)
+            self.best_score = max(self.best_score, self.score.best)
+            summary = f"Pontos: {self.score.score}   |   Setor alcançado: {getattr(self.world, 'max_reached', 1):02d}"
+            self.assets.draw_game_over(canvas, summary)
 
     def debug_lines(self) -> list:
         p = self.player
@@ -468,6 +523,7 @@ class Game:
             f"postura {p.posture.value}   no ar: {'sim' if p.airborne else 'nao'}",
             f"piso {floor['label']} (k={floor['k']})",
             f"vida {p.life:.1f}/{p.max_life:.0f}   armadura {p.armor:.1f}/{p.max_armor:.0f}   i-frames {p.invulnerable_timer:.2f}s",
+            f"setor {self.current_sector}   semente {getattr(self.world, 'seed', '-')}   zumbis ativos {len(self.world.zombies)}",
         ]
         last = self.acoustics.last_event
         if last is not None:
@@ -481,5 +537,15 @@ class Game:
         return lines
 
 
+def parse_args(argv):
+    """python main.py [--sandbox] [--seed N]"""
+    sandbox = "--sandbox" in argv
+    seed = None
+    if "--seed" in argv:
+        seed = int(argv[argv.index("--seed") + 1])
+    return sandbox, seed
+
+
 if __name__ == "__main__":
-    Game().run()
+    sandbox_mode, world_seed = parse_args(sys.argv[1:])
+    Game(sandbox=sandbox_mode, seed=world_seed).run()

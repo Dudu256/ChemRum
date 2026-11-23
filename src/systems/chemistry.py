@@ -203,6 +203,7 @@ class Outcome:
     completed: bool = False
     recipe: Recipe = None
     discovered: bool = False
+    wasted: bool = False   # gastou reagente sem resultado útil (zera a eficiência)
 
 
 @dataclass
@@ -323,12 +324,12 @@ class ChemistryEngine:
         inventory.remove(item_id, 1)  # o erro custa uma dose
         wrong = info.wrong.get(item_id)
         if wrong is None:
-            return Outcome(False, pretty_formula(info.default_wrong.format(name=self.items.name(item_id))))
+            return Outcome(False, pretty_formula(info.default_wrong.format(name=self.items.name(item_id))), wasted=True)
         if wrong.get("damage"):
             player.take_damage(wrong["damage"], DamageType.CHEMICAL)
         if wrong.get("sound"):
             acoustics.emit(target.pos, wrong["sound"], "reacao")
-        return Outcome(False, pretty_formula(wrong["message"]), pretty_formula(wrong.get("equation", "")))
+        return Outcome(False, pretty_formula(wrong["message"]), pretty_formula(wrong.get("equation", "")), wasted=True)
 
     # ------------------------------------------------------------------
     # Bancada: mistura livre
@@ -367,7 +368,7 @@ class ChemistryEngine:
                     player.take_damage(mixture.damage, DamageType.CHEMICAL)
                 if mixture.sound:
                     acoustics.emit(player.pos, mixture.sound, "reacao")
-                return Outcome(False, pretty_formula(mixture.message), pretty_formula(mixture.equation))
+                return Outcome(False, pretty_formula(mixture.message), pretty_formula(mixture.equation), wasted=True)
 
         # Sem reação: dicas sem gastar nada.
         for recipe in self.synthesis_recipes:

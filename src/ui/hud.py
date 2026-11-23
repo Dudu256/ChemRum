@@ -47,6 +47,10 @@ class HUD:
         self.assets = assets
         self.messages = []    # [texto, cor, tempo restante]
         self._hitboxes = []   # [(rect, (ação, valor))]
+        self.banner = None    # [texto, tempo restante] — aviso discreto de setor
+
+    def show_banner(self, text: str) -> None:
+        self.banner = [text, config.SECTOR_BANNER_TIME]
 
     # ------------------------------------------------------------------
     # Mensagens e cliques
@@ -61,6 +65,10 @@ class HUD:
         for message in self.messages:
             message[2] -= dt
         self.messages = [m for m in self.messages if m[2] > 0]
+        if self.banner is not None:
+            self.banner[1] -= dt
+            if self.banner[1] <= 0:
+                self.banner = None
 
     def hit_at(self, point):
         """(ação, valor) sob o cursor, ou None."""
@@ -82,9 +90,13 @@ class HUD:
     # ------------------------------------------------------------------
     # Desenho principal
     # ------------------------------------------------------------------
-    def draw(self, surface, player, inventory, chemistry, notebook, target, bench_selection=None) -> None:
+    def draw(self, surface, player, inventory, chemistry, notebook, target, bench_selection=None,
+             score=None, sector_label: str = "") -> None:
         """bench_selection = None quando a bancada está fechada."""
         self._hitboxes = []
+        if score is not None:
+            self._draw_score(surface, score, sector_label)
+        self._draw_banner(surface)
         self._draw_row(surface, "armor", player.armor, player.max_armor, ARMOR_ROW_Y, ARMOR_SPACING)
         self._draw_row(surface, "heart", player.life, player.max_life, HEART_ROW_Y, HEART_SPACING)
         if player.has_gas_filter:
@@ -100,6 +112,40 @@ class HUD:
         center_x = (BENCH_RECT.right + config.VIRTUAL_WIDTH) // 2 if crafting else config.VIRTUAL_WIDTH // 2
         self._draw_prompt(surface, target, center_x)
         self._draw_messages(surface, center_x)
+
+    def _draw_score(self, surface, score, sector_label: str) -> None:
+        a = self.assets
+        cx = config.VIRTUAL_WIDTH // 2
+        rect = pygame.Rect(0, 0, 300, 46)
+        rect.midtop = (cx, 8)
+        a.panel(surface, rect)
+        a.text(surface, f"PONTOS {score.score:,}".replace(",", "."), (rect.left + 14, rect.top + 6), "title")
+        mult_color = config.COLOR_UI_HIGHLIGHT if score.multiplier > 1 else config.COLOR_UI_MUTED
+        a.text(surface, f"x{score.multiplier:.2f}".replace(".", ","), (rect.right - 14, rect.top + 8), "title", mult_color, "topright")
+        a.text(surface, sector_label, (rect.left + 14, rect.top + 29), "small", config.COLOR_UI_MUTED)
+        a.text(surface, f"recorde {score.best:,}".replace(",", "."), (rect.right - 14, rect.top + 29), "small",
+               config.COLOR_UI_MUTED, "topright")
+        y = rect.bottom + 4
+        for text, remaining in score.popups:
+            alpha = round(255 * min(1.0, remaining / 0.5))
+            color = config.COLOR_UI_BAD if text.startswith("eficiência") else config.COLOR_UI_OK
+            a.text(surface, text, (cx, y), "bold", color, "midtop", alpha)
+            y += 20
+
+    def _draw_banner(self, surface) -> None:
+        """Aviso discreto de setor no canto inferior esquerdo (entra e sai suavemente)."""
+        if self.banner is None:
+            return
+        text, remaining = self.banner
+        elapsed = config.SECTOR_BANNER_TIME - remaining
+        alpha = round(255 * min(1.0, elapsed / 0.6, remaining / 1.0))
+        label = self.assets.fonts["title"].render(text, True, config.COLOR_UI_TEXT)
+        box = pygame.Surface((label.get_width() + 28, label.get_height() + 16), pygame.SRCALPHA)
+        box.fill((10, 14, 16, 170))
+        pygame.draw.line(box, (*config.COLOR_UI_BORDER, 255), (0, 0), (0, box.get_height()), 4)
+        box.blit(label, (16, 8))
+        box.set_alpha(alpha)
+        surface.blit(box, (HUD_MARGIN_X, config.VIRTUAL_HEIGHT - box.get_height() - 18))
 
     def _draw_row(self, surface, kind: str, value: float, maximum: float, y: int, spacing: int) -> None:
         for i in range(math.ceil(maximum)):

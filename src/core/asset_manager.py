@@ -16,7 +16,9 @@ from src.entities.interactables import (
 from src.entities.player import Posture
 from src.entities.zombie import ZombieState
 from src.systems import vision
-from src.world.test_room import LOW_OBSTACLE, WALL
+from src.world.grid_world import CAR, LOW_OBSTACLE, WALL
+
+FLOOR_CACHE_LIMIT = 6  # pedaços de piso pré-renderizados mantidos em memória
 
 CONE_COLORS = {
     ZombieState.PATROL: config.COLOR_CONE_PATROL,
@@ -55,14 +57,14 @@ class AssetManager:
     # ------------------------------------------------------------------
     # Cenário
     # ------------------------------------------------------------------
-    def _build_floor_surface(self, world) -> pygame.Surface:
-        """Pré-renderiza o piso inteiro uma única vez (cada material com textura simples)."""
-        size = world.tile_size
-        surface = pygame.Surface((world.width, world.height))
-        rng = random.Random(42)  # padrão fixo: o piso não "cintila" entre execuções
-        for row in range(world.rows):
-            for col in range(world.cols):
-                material = world.floor[row][col]
+    def _build_floor_surface(self, floor_grid, size: int, seed) -> pygame.Surface:
+        """Pré-renderiza um pedaço de piso uma única vez (cada material com textura simples)."""
+        rows, cols = len(floor_grid), len(floor_grid[0])
+        surface = pygame.Surface((cols * size, rows * size))
+        rng = random.Random(str(seed))  # padrão fixo por pedaço: o piso não "cintila"
+        for row in range(rows):
+            for col in range(cols):
+                material = floor_grid[row][col]
                 base = config.FLOOR_TYPES[material]["color"]
                 rect = pygame.Rect(col * size, row * size, size, size)
                 pygame.draw.rect(surface, base, rect)
@@ -94,12 +96,19 @@ class AssetManager:
                 pygame.draw.circle(surface, _shade(base, 1.4), (cx, cy), 2)  # rebites
 
     def draw_floor(self, surface: pygame.Surface, camera, world) -> None:
-        key = id(world)
-        if key not in self._floor_cache:
-            self._floor_cache = {key: self._build_floor_surface(world)}
         surface.fill(config.COLOR_LETTERBOX)
         ox, oy = camera.offset
-        surface.blit(self._floor_cache[key], (-ox, -oy))
+        view = camera.view_rect
+        size = world.tile_size
+        for key, origin, floor_grid in world.floor_chunks():
+            area = pygame.Rect(origin, (len(floor_grid[0]) * size, len(floor_grid) * size))
+            if not area.colliderect(view):
+                continue
+            if key not in self._floor_cache:
+                if len(self._floor_cache) >= FLOOR_CACHE_LIMIT:
+                    self._floor_cache.pop(next(iter(self._floor_cache)))  # descarta o mais antigo
+                self._floor_cache[key] = self._build_floor_surface(floor_grid, size, key)
+            surface.blit(self._floor_cache[key], (origin[0] - ox, origin[1] - oy))
 
     def draw_world(self, surface: pygame.Surface, camera, world) -> None:
         for rect, kind in world.visible_tiles(camera.view_rect):
@@ -109,6 +118,12 @@ class AssetManager:
                 top = pygame.Rect(screen_rect.left, screen_rect.top, screen_rect.width, 4)
                 pygame.draw.rect(surface, config.COLOR_WALL_EDGE, top)  # relevo: luz no topo
                 pygame.draw.rect(surface, config.COLOR_WALL_OUTLINE, screen_rect, 1)
+            elif kind == CAR:
+                body = screen_rect.inflate(-4, -10)
+                pygame.draw.rect(surface, config.COLOR_CAR, body, border_radius=6)
+                pygame.draw.rect(surface, _shade(config.COLOR_CAR, 0.6), body, 2, border_radius=6)
+                glass = body.inflate(-18, -12)
+                pygame.draw.rect(surface, config.COLOR_CAR_GLASS, glass, border_radius=3)
             elif kind == LOW_OBSTACLE:
                 inner = screen_rect.inflate(-8, -8)
                 pygame.draw.rect(surface, config.COLOR_LOW_OBSTACLE, inner, border_radius=4)
@@ -505,15 +520,18 @@ class AssetManager:
     # ------------------------------------------------------------------
     # Telas e depuração
     # ------------------------------------------------------------------
-    def draw_game_over(self, surface: pygame.Surface) -> None:
+    def draw_game_over(self, surface: pygame.Surface, summary: str = "") -> None:
         shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
         shade.fill((0, 0, 0, 170))
         surface.blit(shade, (0, 0))
         cx, cy = surface.get_width() // 2, surface.get_height() // 2
         title = self.big_font.render("GAME OVER", True, config.COLOR_GAMEOVER_TEXT)
         hint = self.medium_font.render("Pressione R para reiniciar", True, config.COLOR_DEBUG_TEXT)
-        surface.blit(title, title.get_rect(center=(cx, cy - 20)))
-        surface.blit(hint, hint.get_rect(center=(cx, cy + 40)))
+        surface.blit(title, title.get_rect(center=(cx, cy - 30)))
+        if summary:
+            info = self.medium_font.render(summary, True, config.COLOR_UI_HIGHLIGHT)
+            surface.blit(info, info.get_rect(center=(cx, cy + 25)))
+        surface.blit(hint, hint.get_rect(center=(cx, cy + 65)))
 
     def draw_debug(self, surface: pygame.Surface, camera, world, player, lines, top: int = 8) -> None:
         for rect in world.solid_rects_near(player.pos, player.radius * 3, include_low=True):

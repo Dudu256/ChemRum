@@ -1,9 +1,9 @@
 """Sala de testes estática (sandbox) das Etapas 1 a 5.
 
-Será substituída pelo gerador de setores (chunk_gen.py) na Etapa 6. A
-interface pública (bounds, spawn, resolve_circle, visible_tiles, floor_at,
-movement_factor_at, interactables) é a mesma que o gerador de setores
-deverá oferecer.
+Na Etapa 6 o jogo passou a usar o mapa infinito por setores
+(chunk_gen.py). A sala continua disponível com `python main.py --sandbox`
+para testar mecânicas isoladas, e é usada pelos testes automáticos.
+Colisão, visão e navegação vêm da base comum GridWorld.
 
 Legenda do mapa:
     #  parede (bloqueia sempre)
@@ -29,12 +29,7 @@ from src.entities.interactables import (
 )
 from src.entities.zombie import Zombie
 from src.systems.chemistry import ItemDatabase
-from src.world.collision import circle_circle_push, circle_rect_push, resolve_circle_vs_rects
-
-WALL = "#"
-LOW_OBSTACLE = "o"
-FLOOR = "."
-SPAWN = "P"
+from src.world.grid_world import FLOOR, LOW_OBSTACLE, SPAWN, WALL, GridWorld  # noqa: F401 (reexportados)
 
 ROOM_LAYOUT = [
     "########################################",
@@ -121,13 +116,12 @@ ZOMBIES = [
 ]
 
 
-class TestRoom:
+class TestRoom(GridWorld):
     def __init__(self, layout=ROOM_LAYOUT, floor_zones=FLOOR_ZONES, items: ItemDatabase = None):
         widths = {len(row) for row in layout}
         if len(widths) != 1:
             raise ValueError("Todas as linhas do mapa precisam ter o mesmo tamanho")
 
-        self.tile_size = config.TILE_SIZE
         self.rows = len(layout)
         self.cols = widths.pop()
         self.width = self.cols * self.tile_size
@@ -182,8 +176,13 @@ class TestRoom:
         return objects
 
     # ------------------------------------------------------------------
-    # Pisos
+    # Interface do GridWorld
     # ------------------------------------------------------------------
+    def tile_at(self, col: int, row: int) -> str:
+        if 0 <= col < self.cols and 0 <= row < self.rows:
+            return self.tiles[row][col]
+        return WALL  # fora do mapa é sempre sólido
+
     def floor_at(self, pos) -> str:
         col = int(pos[0] // self.tile_size)
         row = int(pos[1] // self.tile_size)
@@ -191,97 +190,9 @@ class TestRoom:
             return self.floor[row][col]
         return config.DEFAULT_FLOOR
 
-    def floor_coefficient_at(self, pos) -> float:
-        return config.FLOOR_TYPES[self.floor_at(pos)]["k"]
+    def floor_chunks(self):
+        """Um único pedaço de piso: (chave, origem em px, grade de pisos)."""
+        return [(("sala", id(self)), (0, 0), self.floor)]
 
-    def movement_factor_at(self, pos) -> float:
-        """Multiplicador de velocidade imposto pelo cenário (ex.: poça de ácido)."""
-        return min((obj.movement_factor(pos) for obj in self.interactables), default=1.0)
-
-    # ------------------------------------------------------------------
-    # Consulta de tiles
-    # ------------------------------------------------------------------
-    def tile_at(self, col: int, row: int) -> str:
-        if 0 <= col < self.cols and 0 <= row < self.rows:
-            return self.tiles[row][col]
-        return WALL  # fora do mapa é sempre sólido
-
-    def tile_rect(self, col: int, row: int) -> pygame.Rect:
-        size = self.tile_size
-        return pygame.Rect(col * size, row * size, size, size)
-
-    def _tile_range(self, area: pygame.Rect):
-        size = self.tile_size
-        first_col = area.left // size
-        last_col = (area.right - 1) // size
-        first_row = area.top // size
-        last_row = (area.bottom - 1) // size
-        return first_col, last_col, first_row, last_row
-
-    def solid_rects_near(self, center: pygame.Vector2, radius: float, include_low: bool):
-        """Retângulos sólidos que podem tocar um círculo neste ponto."""
-        margin = int(radius) + 2
-        area = pygame.Rect(int(center.x) - margin, int(center.y) - margin, margin * 2, margin * 2)
-        first_col, last_col, first_row, last_row = self._tile_range(area)
-        rects = []
-        for row in range(first_row, last_row + 1):
-            for col in range(first_col, last_col + 1):
-                kind = self.tile_at(col, row)
-                if kind == WALL or (include_low and kind == LOW_OBSTACLE):
-                    rects.append(self.tile_rect(col, row))
-        for obj in self.interactables:  # grades e portas trancadas
-            blocking = obj.blocking_rect
-            if blocking is not None and blocking.colliderect(area):
-                rects.append(blocking)
-        return rects
-
-    def solid_circles_near(self, center: pygame.Vector2, radius: float):
-        """Troncos de árvore que podem tocar um círculo neste ponto."""
-        return [(c, r) for c, r in self.trees if c.distance_to(center) < r + radius + 2]
-
-    def circle_collides(self, center: pygame.Vector2, radius: float, include_low: bool = True) -> bool:
-        """Verdadeiro se o círculo sobrepõe algum sólido (sem corrigir a posição)."""
-        if any(circle_circle_push(center, radius, c, r) is not None for c, r in self.solid_circles_near(center, radius)):
-            return True
-        return any(
-            circle_rect_push(center, radius, rect) is not None
-            for rect in self.solid_rects_near(center, radius, include_low)
-        )
-
-    def resolve_circle(self, center: pygame.Vector2, radius: float, include_low: bool = True):
-        """Corrige a posição de um círculo contra o mapa. Devolve as normais tocadas."""
-        rects = self.solid_rects_near(center, radius, include_low)
-        return resolve_circle_vs_rects(center, radius, rects, circles=self.solid_circles_near(center, radius))
-
-    # ------------------------------------------------------------------
-    # Visão (raycasting) e navegação dos zumbis
-    # ------------------------------------------------------------------
-    def is_opaque(self, col: int, row: int) -> bool:
-        return self.tile_at(col, row) == WALL
-
-    def vision_circles(self):
-        return self.trees
-
-    def vision_rects(self):
-        """Estruturas dinâmicas que bloqueiam a visão (portas fechadas; grades não)."""
-        return [obj.blocking_rect for obj in self.interactables
-                if getattr(obj, "blocks_vision", False) and obj.blocking_rect is not None]
-
-    def nav_passable(self, col: int, row: int) -> bool:
-        """Tile por onde um zumbi consegue andar (não pula entulho)."""
-        if self.tile_at(col, row) in (WALL, LOW_OBSTACLE):
-            return False
-        rect = self.tile_rect(col, row)
-        if any(obj.blocking_rect is not None and obj.blocking_rect.colliderect(rect) for obj in self.interactables):
-            return False
-        center = pygame.Vector2(rect.center)
-        return all(c.distance_to(center) >= r + config.ZOMBIE_RADIUS * 0.5 for c, r in self.trees)
-
-    def visible_tiles(self, view: pygame.Rect):
-        """Gera (rect, tipo) dos tiles não vazios dentro da área visível."""
-        first_col, last_col, first_row, last_row = self._tile_range(view)
-        for row in range(max(first_row, 0), min(last_row, self.rows - 1) + 1):
-            for col in range(max(first_col, 0), min(last_col, self.cols - 1) + 1):
-                kind = self.tiles[row][col]
-                if kind != FLOOR:
-                    yield self.tile_rect(col, row), kind
+    def sector_name(self, index: int) -> str:
+        return "SALA DE TESTES"
