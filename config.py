@@ -17,6 +17,14 @@ ITEMS_FILE = DATA_DIR / "items.json"
 RECIPES_FILE = DATA_DIR / "recipes.json"
 SAVE_DIR = BASE_DIR / "saves"
 AUDIO_DIR = BASE_DIR / "assets" / "audio"
+SPRITES_DIR = BASE_DIR / "assets" / "sprites"
+FONT_FILE = BASE_DIR / "assets" / "fonts" / "DejaVuSansMono.ttf"
+FONT_BOLD_FILE = BASE_DIR / "assets" / "fonts" / "DejaVuSansMono-Bold.ttf"
+
+# ---------------------------------------------------------------------------
+# Visual (Etapa 8): sprites .png ou primitivas geométricas da Fase 1
+# ---------------------------------------------------------------------------
+USE_SPRITES = True
 
 # ---------------------------------------------------------------------------
 # Áudio (Etapa 7)
@@ -289,7 +297,8 @@ KEY_JUMP = pygame.K_SPACE
 KEY_DEBUG = pygame.K_F3
 KEY_FULLSCREEN = pygame.K_F11
 KEY_PAUSE = pygame.K_ESCAPE  # menu de pausa (fecha painéis abertos primeiro)
-KEY_RESTART = pygame.K_r    # reinicia após Game Over
+KEY_RESTART = pygame.K_r    # Game Over: volta ao checkpoint (início do setor)
+KEY_NEW_GAME = pygame.K_n   # Game Over: novo jogo do zero
 KEYS_INTERACT = (pygame.K_e,)                  # + clique esquerdo
 KEYS_CRAFT_PANEL = (pygame.K_TAB, pygame.K_q)  # bancada portátil (mistura livre)
 KEYS_BENCH_MIX = (pygame.K_RETURN, pygame.K_KP_ENTER)
@@ -307,3 +316,4 @@ KEY_DEBUG_ADD_ARMOR = pygame.K_F5
 KEY_DEBUG_HEAL = pygame.K_F6
 KEY_DEBUG_LOCK_KIT = pygame.K_F7   # maçarico + 2 doses de água
 KEY_DEBUG_ZOMBIES = pygame.K_F8    # liga/desliga os zumbis (testar o resto em paz)
+KEY_DEBUG_SPRITES = pygame.K_F9    # alterna sprites <-> primitivas (validação da Etapa 8)

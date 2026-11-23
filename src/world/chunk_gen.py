@@ -659,6 +659,10 @@ class SectorWorld(GridWorld):
     def sector_name(self, index: int) -> str:
         return sector_name(index)
 
+    def entry_position(self, index: int) -> pygame.Vector2:
+        """Começo do corredor de entrada do setor (antes do gargalo): o checkpoint."""
+        return pygame.Vector2(((index - 1) * COLS + 0.5) * T, (MAIN_ROW + 0.5) * T)
+
     def tile_at(self, col: int, row: int) -> str:
         if row < 0 or row >= ROWS or col < 0:
             return WALL

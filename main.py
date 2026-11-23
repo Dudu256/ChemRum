@@ -14,11 +14,14 @@ Etapa 5: zumbis com FSM (patrulha, suspeita, perseguição, busca), cone de
 visão com raycasting 2D e audição dos sons gerados pelo jogador.
 Etapa 6: mapa infinito por setores (tool-gating), aviso de setor e pontuação.
 Etapa 7: menu de pausa (ESC) com configurações, save/load em JSON e áudio real.
+Etapa 8: sprites .png (USE_SPRITES, F9 alterna), partículas e flash de dano;
+checkpoint no início de cada setor.
 
 Uso:  python main.py              mapa infinito (semente aleatória)
       python main.py --seed 42    mapa infinito reproduzível
       python main.py --sandbox    sala de testes das Etapas 1-5
 """
+import copy
 import sys
 
 import pygame
@@ -142,6 +145,7 @@ class Game:
 
         self.sandbox = sandbox
         self.seed = seed if seed is not None else config.WORLD_SEED
+        self.initial_seed = self.seed      # "novo jogo" volta a usar a semente pedida (ou sorteia)
         self.best_score = self.settings.high_score
         self.running = True
         self.show_debug = False
@@ -172,6 +176,8 @@ class Game:
         self.paused_from = GameState.PLAYING
         self.hud.messages.clear()
         self.hud.show_banner(self.sector_title(1))
+        self.checkpoint = None
+        self.make_checkpoint()           # início da partida = primeiro checkpoint
 
     def sector_title(self, index: int) -> str:
         if self.sandbox:
@@ -238,7 +244,9 @@ class Game:
             self.display.toggle_fullscreen()
         elif self.state.is_state(GameState.GAMEOVER):
             if key == config.KEY_RESTART:
-                self.reset_run()
+                self.restart_from_checkpoint()
+            elif key == config.KEY_NEW_GAME:
+                self.new_game()
         elif key == config.KEY_JUMP:
             self.jump_pressed = True
         elif key in config.KEYS_INTERACT:
@@ -288,6 +296,10 @@ class Game:
             self.inventory.add("macarico", 1)
             self.inventory.add("H2O", 2)
             self.hud.push_message("Kit de teste: maçarico + 2 H₂O", config.COLOR_UI_MUTED)
+        elif key == config.KEY_DEBUG_SPRITES:
+            self.assets.set_use_sprites(not self.assets.use_sprites)
+            self.hud.push_message(f"Modo visual: {'sprites' if self.assets.use_sprites else 'primitivas'} (teste)",
+                                  config.COLOR_UI_MUTED)
         elif key == config.KEY_DEBUG_ZOMBIES:
             self.zombies_enabled = not self.zombies_enabled
             self.hud.push_message(f"Zumbis {'ligados' if self.zombies_enabled else 'desligados'} (teste)",
@@ -351,6 +363,7 @@ class Game:
             "inventory": dict(self.inventory.counts),
             "notebook": sorted(self.notebook.discovered),
             "score": {"score": self.score.score, "multiplier": self.score.multiplier, "best": self.score.best},
+            "checkpoint": self.checkpoint,
         }
 
     def save_game(self) -> None:
@@ -364,7 +377,7 @@ class Game:
         self.apply_save(data)
         return True
 
-    def apply_save(self, data: dict) -> None:
+    def apply_save(self, data: dict, message: str = "Jogo carregado.") -> None:
         """Recria a partida a partir do save: mesmo mundo (semente), setor, inventário e pontos."""
         self.sandbox = data.get("mode") == "sandbox"
         if not self.sandbox:
@@ -385,7 +398,40 @@ class Game:
         self.camera.world_bounds = self.world.bounds
         self.camera.snap_to(self.player.pos)
         self.hud.show_banner(self.sector_title(self.current_sector))
-        self.hud.push_message("Jogo carregado.", config.COLOR_UI_OK)
+        self.hud.push_message(message, config.COLOR_UI_OK)
+        # O save carrega junto o checkpoint do setor; um checkpoint restaurado vira o próprio checkpoint.
+        self.checkpoint = data.get("checkpoint") or {k: v for k, v in data.items() if k != "checkpoint"}
+
+    # ------------------------------------------------------------------
+    # Checkpoints (início de cada setor)
+    # ------------------------------------------------------------------
+    def make_checkpoint(self, position=None) -> None:
+        """Foto da partida agora; `position` troca a posição (ex.: entrada do setor)."""
+        data = self.build_save()
+        data.pop("checkpoint", None)
+        if position is not None:
+            data["player"]["pos"] = [position[0], position[1]]
+        self.checkpoint = copy.deepcopy(data)
+
+    @property
+    def checkpoint_sector(self) -> int:
+        if not self.checkpoint:
+            return 1
+        return self.world.sector_index_at(self.checkpoint["player"]["pos"])
+
+    def restart_from_checkpoint(self) -> None:
+        """Volta ao início do setor com a vida cheia (inventário e pontos daquele momento)."""
+        if not self.checkpoint:
+            self.new_game()
+            return
+        data = copy.deepcopy(self.checkpoint)
+        data["player"]["life"] = config.PLAYER_MAX_LIFE
+        sector = self.checkpoint_sector
+        self.apply_save(data, f"De volta ao checkpoint do Setor {sector:02d}.")
+
+    def new_game(self) -> None:
+        self.seed = self.initial_seed
+        self.reset_run()
 
     # ------------------------------------------------------------------
     # Áudio
@@ -401,6 +447,7 @@ class Game:
         for event in self.acoustics.events:
             if event.uid > self.last_sound_uid:
                 self.audio.play_event(event, listener)
+                self.assets.particles.on_sound_event(event)   # feedback visual do mesmo evento
         if self.acoustics.events:
             self.last_sound_uid = max(self.last_sound_uid, max(e.uid for e in self.acoustics.events))
         for zombie in self.world.zombies:
@@ -615,6 +662,7 @@ class Game:
         self.update_audio()
         self.hud.update(dt)
         self.score.update(dt)
+        self.assets.update_effects(dt)
         self.update_sector_progress()
         self.camera.world_bounds = self.world.bounds   # o mundo cresce à medida que se avança
         self.camera.update(dt, self.player.pos)
@@ -632,10 +680,13 @@ class Game:
         if reached is not None:
             self.hud.show_banner(self.sector_title(reached))
             self.score.add(config.SCORE_PER_SECTOR * reached, f"setor {reached:02d}")
+            self.make_checkpoint(self.world.entry_position(reached))
+            self.hud.push_message(f"Checkpoint salvo: início do Setor {reached:02d}", config.COLOR_UI_MUTED)
 
     def on_player_hurt(self) -> None:
         """Levar dano tira as mãos da fechadura/da ficha: o jogador precisa poder fugir."""
         self.audio.play("hurt")
+        self.assets.flash_damage()
         if self.state.is_state(GameState.LOCKPICK):
             self.stop_lockpick()
         elif self.state.is_state(GameState.ANALYZING):
@@ -653,7 +704,9 @@ class Game:
             self.assets.draw_sound_events(canvas, self.camera, self.acoustics.events)
         self.assets.draw_zombies(canvas, self.camera, zombies, self.show_debug)
         self.assets.draw_player(canvas, self.camera, self.player)
+        self.assets.draw_particles(canvas, self.camera)
         self.assets.draw_toxic_clouds(canvas, self.camera, self.world)
+        self.assets.draw_damage_flash(canvas)
 
         paused = self.state.is_state(GameState.PAUSED)
         # Pausado, o jogo mostra por baixo do menu a tela de onde veio.
@@ -673,7 +726,8 @@ class Game:
             self.assets.draw_debug(canvas, self.camera, self.world, self.player, self.debug_lines(), top=HUD.BOTTOM)
         if shown is GameState.GAMEOVER:
             summary = f"Pontos: {self.score.score}   |   Setor alcançado: {getattr(self.world, 'max_reached', 1):02d}"
-            self.assets.draw_game_over(canvas, summary)
+            hint = f"R: voltar ao checkpoint (Setor {self.checkpoint_sector:02d})    N: novo jogo"
+            self.assets.draw_game_over(canvas, summary, hint)
         if paused:
             self.pause_menu.draw(canvas)
 
@@ -695,7 +749,7 @@ class Game:
         lines += [
             "WASD/setas mover | Shift correr | Ctrl/C esgueirar | Espaco pular",
             "E/clique interagir | Tab/Q sintese | F11 tela cheia",
-            "teste: F5 +armadura | F6 +vida | F7 maçarico + 2 H2O | F8 zumbis on/off",
+            "teste: F5 +armadura | F6 +vida | F7 maçarico + 2 H2O | F8 zumbis | F9 sprites",
         ]
         return lines
 

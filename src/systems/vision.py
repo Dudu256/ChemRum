@@ -74,14 +74,27 @@ def _ray_vs_rect(origin, direction, rect: pygame.Rect) -> float:
     return max(t_near, 0.0)
 
 
-def raycast(world, origin, direction, max_dist: float) -> float:
-    """Distância até o primeiro obstáculo opaco (no máximo max_dist)."""
+def raycast(world, origin, direction, max_dist: float, circles=None, rects=None) -> float:
+    """Distância até o primeiro obstáculo opaco (no máximo max_dist).
+
+    `circles`/`rects` permitem passar os obstáculos dinâmicos já filtrados
+    (ex.: os 41 raios de um mesmo cone compartilham a mesma lista).
+    """
     hit = _ray_vs_grid(world, origin, direction, max_dist)
-    for center, radius in world.vision_circles():
+    for center, radius in (world.vision_circles() if circles is None else circles):
         hit = min(hit, _ray_vs_circle(origin, direction, center, radius))
-    for rect in world.vision_rects():
+    for rect in (world.vision_rects() if rects is None else rects):
         hit = min(hit, _ray_vs_rect(origin, direction, rect))
     return hit
+
+
+def nearby_blockers(world, eye, reach: float):
+    """Troncos e portas que podem cruzar algum raio que sai de `eye` com alcance `reach`."""
+    eye = pygame.Vector2(eye)
+    circles = [(c, r) for c, r in world.vision_circles() if c.distance_to(eye) <= reach + r]
+    area = pygame.Rect(eye.x - reach, eye.y - reach, reach * 2, reach * 2)
+    rects = [rect for rect in world.vision_rects() if rect.colliderect(area)]
+    return circles, rects
 
 
 def has_line_of_sight(world, a, b) -> bool:
@@ -112,9 +125,10 @@ def visibility_polygon(world, eye, facing: pygame.Vector2, fov_deg: float, view_
     """Pontos do cone de visão já recortado pelos obstáculos (para desenhar)."""
     points = [pygame.Vector2(eye)]
     base_angle = math.degrees(math.atan2(facing.y, facing.x))
+    circles, rects = nearby_blockers(world, eye, view_range)
     for i in range(rays):
         angle = math.radians(base_angle - fov_deg / 2 + fov_deg * i / (rays - 1))
         direction = (math.cos(angle), math.sin(angle))
-        dist = raycast(world, eye, direction, view_range)
+        dist = raycast(world, eye, direction, view_range, circles, rects)
         points.append(pygame.Vector2(eye[0] + direction[0] * dist, eye[1] + direction[1] * dist))
     return points

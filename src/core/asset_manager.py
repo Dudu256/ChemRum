@@ -1,8 +1,10 @@
 """Camada de abstração visual (GDD §6 e §8).
 
-Hoje desenha apenas primitivas geométricas. Na Etapa 8 este é o único
-arquivo que muda para carregar sprites .png — a lógica do jogo nunca
-desenha nada diretamente.
+Dois modos de desenho, escolhidos por config.USE_SPRITES (F9 alterna em
+teste): primitivas geométricas (Fase 1) ou sprites .png de assets/sprites/
+(Fase 2). Os sprites têm o tamanho das primitivas e a lógica do jogo nunca
+desenha nada diretamente: trocar o modo não altera hitboxes nem colisões.
+Também cuida da fonte embutida, das partículas e do flash de dano.
 """
 import math
 import random
@@ -14,11 +16,14 @@ from src.entities.interactables import (
     ACTIVE, DONE, AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud,
 )
 from src.entities.player import Posture
+from src.core.particles import ParticleSystem
 from src.entities.zombie import ZombieState
 from src.systems import vision
 from src.world.grid_world import CAR, LOW_OBSTACLE, WALL
 
 FLOOR_CACHE_LIMIT = 6  # pedaços de piso pré-renderizados mantidos em memória
+ROTATION_STEP = 6      # graus: sprites girados são guardados em cache a cada 6°
+DAMAGE_FLASH_TIME = 0.3
 
 CONE_COLORS = {
     ZombieState.PATROL: config.COLOR_CONE_PATROL,
@@ -37,22 +42,97 @@ def _shade(color, factor: float):
 
 
 class AssetManager:
-    def __init__(self):
-        self.debug_font = pygame.font.SysFont("consolas", 15)
-        self.big_font = pygame.font.SysFont("consolas", 64, bold=True)
-        self.medium_font = pygame.font.SysFont("consolas", 22)
-        # Consolas tem subscritos (H₂SO₄) e setas (→ ↑) usados nas equações.
+    def __init__(self, use_sprites: bool = config.USE_SPRITES):
+        # Fonte embutida (DejaVu Sans Mono, licença livre): subscritos (H₂SO₄),
+        # α, µ e setas iguais em Windows, Mac e Linux.
+        self.debug_font = self._font(14)
+        self.big_font = self._font(60, bold=True)
+        self.medium_font = self._font(21)
         self.fonts = {
-            "small": pygame.font.SysFont("consolas", 14),
-            "normal": pygame.font.SysFont("consolas", 16),
-            "bold": pygame.font.SysFont("consolas", 17, bold=True),
-            "title": pygame.font.SysFont("consolas", 20, bold=True),
+            "small": self._font(13),
+            "normal": self._font(15),
+            "bold": self._font(16, bold=True),
+            "title": self._font(19, bold=True),
         }
         self._shadow_cache = {}
         self._floor_cache = {}
         self._cloud_phases = {}
         self._overlay = None
+        self._dirty = []
         self._icons = {}
+        self._sprite_cache = {}
+        self.sprites = self._load_sprites()
+        self.use_sprites = use_sprites and bool(self.sprites)
+        self.particles = ParticleSystem()
+        self.damage_flash = 0.0
+
+    @staticmethod
+    def _font(size: int, bold: bool = False) -> pygame.font.Font:
+        path = config.FONT_BOLD_FILE if bold else config.FONT_FILE
+        if path.exists():
+            return pygame.font.Font(str(path), size)
+        return pygame.font.SysFont("consolas", size + 1, bold=bold)  # reserva
+
+    @staticmethod
+    def _load_sprites() -> dict:
+        sprites = {}
+        for file in sorted(config.SPRITES_DIR.glob("*.png")):
+            try:
+                sprites[file.stem] = pygame.image.load(str(file)).convert_alpha()
+            except pygame.error:
+                pass  # imagem inválida: aquele objeto volta a ser primitiva
+        return sprites
+
+    def set_use_sprites(self, enabled: bool) -> None:
+        self.use_sprites = enabled and bool(self.sprites)
+        self._floor_cache.clear()
+        self._sprite_cache.clear()
+
+    def sprite(self, name: str):
+        """Sprite pelo nome, ou None (modo primitivas ou arquivo ausente)."""
+        return self.sprites.get(name) if self.use_sprites else None
+
+    def _rotated(self, name: str, facing, scale: float = 1.0):
+        """Sprite girado para `facing` (desenhado olhando para a direita), com cache."""
+        angle = round(-math.degrees(math.atan2(facing.y, facing.x)) / ROTATION_STEP) * ROTATION_STEP
+        key = (name, angle, round(scale, 2))
+        if key not in self._sprite_cache:
+            self._sprite_cache[key] = pygame.transform.rotozoom(self.sprites[name], angle, scale)
+        return self._sprite_cache[key]
+
+    def _scaled(self, name: str, size):
+        key = (name, size)
+        if key not in self._sprite_cache:
+            self._sprite_cache[key] = pygame.transform.smoothscale(self.sprites[name], size)
+        return self._sprite_cache[key]
+
+    # ------------------------------------------------------------------
+    # Efeitos (partículas e flash de dano)
+    # ------------------------------------------------------------------
+    def flash_damage(self) -> None:
+        self.damage_flash = DAMAGE_FLASH_TIME
+
+    def update_effects(self, dt: float) -> None:
+        self.particles.update(dt)
+        self.damage_flash = max(0.0, self.damage_flash - dt)
+
+    def draw_particles(self, surface, camera) -> None:
+        if not self.particles.particles:
+            return
+        overlay = self._overlay_surface(surface.get_size())
+        self._dirty += self.particles.draw(overlay, camera)
+        self._commit_overlay(surface)
+
+    def draw_damage_flash(self, surface) -> None:
+        if self.damage_flash <= 0:
+            return
+        alpha = round(110 * self.damage_flash / DAMAGE_FLASH_TIME)
+        overlay = self._overlay_surface(surface.get_size())
+        overlay.fill((200, 20, 20, alpha))
+        width, height = surface.get_size()
+        pygame.draw.rect(overlay, (255, 30, 30, min(255, alpha * 2)), (0, 0, width, height), 14)  # borda mais forte
+        self._dirty.append(overlay.get_rect())
+        self._commit_overlay(surface)
 
     # ------------------------------------------------------------------
     # Cenário
@@ -67,6 +147,11 @@ class AssetManager:
                 material = floor_grid[row][col]
                 base = config.FLOOR_TYPES[material]["color"]
                 rect = pygame.Rect(col * size, row * size, size, size)
+                variant = rng.choices((0, 1, 2), weights=(4, 1, 1))[0]  # variações raras: menos repetição
+                tile = self.sprite(f"floor_{material}_{variant}")
+                if tile is not None:
+                    surface.blit(tile, rect)
+                    continue
                 pygame.draw.rect(surface, base, rect)
                 self._decorate_floor_tile(surface, rect, material, base, rng)
                 pygame.draw.rect(surface, _shade(base, 1.12), rect, 1)  # grade sutil
@@ -104,16 +189,37 @@ class AssetManager:
             area = pygame.Rect(origin, (len(floor_grid[0]) * size, len(floor_grid) * size))
             if not area.colliderect(view):
                 continue
+            key = (key, self.use_sprites)  # o modo de desenho faz parte da chave
             if key not in self._floor_cache:
                 if len(self._floor_cache) >= FLOOR_CACHE_LIMIT:
                     self._floor_cache.pop(next(iter(self._floor_cache)))  # descarta o mais antigo
                 self._floor_cache[key] = self._build_floor_surface(floor_grid, size, key)
             surface.blit(self._floor_cache[key], (origin[0] - ox, origin[1] - oy))
 
+    def _tile_sprite(self, world, kind: str, col: int, row: int):
+        if kind == WALL:
+            return self.sprite(f"wall_{(col * 7 + row * 13) % 3}")  # variação fixa por posição
+        if kind == LOW_OBSTACLE:
+            return self.sprite("log")
+        if kind == CAR:
+            # Carros ocupam 2 tiles: conta a sequência para usar metade esquerda/direita.
+            start = col
+            while world.tile_at(start - 1, row) == CAR:
+                start -= 1
+            index = col - start
+            if index % 2 == 0:
+                return self.sprite("car_l" if world.tile_at(col + 1, row) == CAR else "car")
+            return self.sprite("car_r")
+        return None
+
     def draw_world(self, surface: pygame.Surface, camera, world) -> None:
+        size = world.tile_size
         for rect, kind in world.visible_tiles(camera.view_rect):
             screen_rect = camera.rect_to_screen(rect)
-            if kind == WALL:
+            sprite = self._tile_sprite(world, kind, rect.x // size, rect.y // size)
+            if sprite is not None:
+                surface.blit(sprite, screen_rect)
+            elif kind == WALL:
                 pygame.draw.rect(surface, config.COLOR_WALL, screen_rect)
                 top = pygame.Rect(screen_rect.left, screen_rect.top, screen_rect.width, 4)
                 pygame.draw.rect(surface, config.COLOR_WALL_EDGE, top)  # relevo: luz no topo
@@ -133,6 +239,11 @@ class AssetManager:
             if not view.collidepoint(center):
                 continue
             pos = camera.world_to_screen(center)
+            if self.sprite("tree") is not None:
+                size = round(radius * 2.6)  # copa maior que o tronco (a hitbox continua o tronco)
+                canopy = self._scaled("tree", (size, size))
+                surface.blit(canopy, canopy.get_rect(center=pos))
+                continue
             pygame.draw.circle(surface, config.TREE_COLOR, pos, radius)
             pygame.draw.circle(surface, config.TREE_EDGE, pos, radius, 3)
             pygame.draw.circle(surface, config.TREE_TRUNK, pos, max(4, radius // 3))
@@ -152,9 +263,9 @@ class AssetManager:
                                                 config.ZOMBIE_VIEW_RANGE, config.ZOMBIE_CONE_RAYS)
             points = [camera.world_to_screen(p) for p in polygon]
             color = CONE_COLORS[zombie.state]
-            pygame.draw.polygon(overlay, (*color, 38 if zombie.state is ZombieState.PATROL else 60), points)
-            pygame.draw.lines(overlay, (*color, 110), True, points, 1)
-        surface.blit(overlay, (0, 0))
+            self._dirty.append(pygame.draw.polygon(overlay, (*color, 38 if zombie.state is ZombieState.PATROL else 60), points))
+            self._dirty.append(pygame.draw.lines(overlay, (*color, 110), True, points, 1))
+        self._commit_overlay(surface)
 
     def draw_zombies(self, surface, camera, zombies, debug: bool) -> None:
         view = camera.view_rect.inflate(60, 60)
@@ -162,13 +273,17 @@ class AssetManager:
             if not view.collidepoint(zombie.pos):
                 continue
             center = pygame.Vector2(camera.world_to_screen(zombie.pos))
-            # Triângulo isósceles (base 28 px) apontando para onde o zumbi olha.
-            forward, side = zombie.facing, zombie.facing.rotate(90)
-            tip = center + forward * 18
-            base_l = center - forward * 12 + side * zombie.radius
-            base_r = center - forward * 12 - side * zombie.radius
-            pygame.draw.polygon(surface, config.COLOR_ZOMBIE, [tip, base_l, base_r])
-            pygame.draw.polygon(surface, config.COLOR_ZOMBIE_EDGE, [tip, base_l, base_r], 2)
+            if self.sprite("zombie") is not None:
+                body = self._rotated("zombie", zombie.facing)
+                surface.blit(body, body.get_rect(center=(round(center.x), round(center.y))))
+            else:
+                # Triângulo isósceles (base 28 px) apontando para onde o zumbi olha.
+                forward, side = zombie.facing, zombie.facing.rotate(90)
+                tip = center + forward * 18
+                base_l = center - forward * 12 + side * zombie.radius
+                base_r = center - forward * 12 - side * zombie.radius
+                pygame.draw.polygon(surface, config.COLOR_ZOMBIE, [tip, base_l, base_r])
+                pygame.draw.polygon(surface, config.COLOR_ZOMBIE_EDGE, [tip, base_l, base_r], 2)
 
             marker = {ZombieState.SUSPICIOUS: "?", ZombieState.SEARCH: "?", ZombieState.CHASE: "!"}.get(zombie.state)
             if marker:
@@ -190,11 +305,23 @@ class AssetManager:
     # Interativos (armadilhas, zonas tóxicas)
     # ------------------------------------------------------------------
     def _overlay_surface(self, size) -> pygame.Surface:
-        """Camada translúcida do tamanho do canvas, reaproveitada a cada quadro."""
+        """Camada translúcida do tamanho do canvas, reaproveitada (sempre limpa ao ser entregue).
+
+        Quem desenha nela registra em self._dirty o retângulo de cada desenho;
+        _commit_overlay copia e limpa só essa região, em vez da tela inteira.
+        """
         if self._overlay is None or self._overlay.get_size() != size:
             self._overlay = pygame.Surface(size, pygame.SRCALPHA)
-        self._overlay.fill((0, 0, 0, 0))
+        self._dirty = []
         return self._overlay
+
+    def _commit_overlay(self, surface) -> None:
+        if not self._dirty:
+            return
+        area = self._dirty[0].unionall(self._dirty[1:]).clip(self._overlay.get_rect())
+        surface.blit(self._overlay, area.topleft, area)
+        self._overlay.fill((0, 0, 0, 0), area)
+        self._dirty = []
 
     def draw_interactables(self, surface, camera, world, debug: bool) -> None:
         """Objetos no nível do chão (desenhados antes das paredes)."""
@@ -205,12 +332,12 @@ class AssetManager:
             overlay = self._overlay_surface(surface.get_size())
             for puddle in puddles:
                 self._draw_acid_puddle(overlay, camera, puddle)
-            surface.blit(overlay, (0, 0))
+            self._commit_overlay(surface)
         for obj in nearby:
             if isinstance(obj, BearTrap):
                 self._draw_bear_trap(surface, camera, world, obj, debug)
             elif isinstance(obj, CollectionPoint) and not obj.collected:
-                self.draw_hexagon(surface, camera.world_to_screen(obj.pos), obj.radius, obj.display_class)
+                self._draw_pickup(surface, camera, obj)
 
     def draw_structures(self, surface, camera, world) -> None:
         """Estruturas sólidas dinâmicas (grades, portas), desenhadas sobre as paredes."""
@@ -287,7 +414,24 @@ class AssetManager:
             for i in range(6)
         ]
 
+    def _draw_pickup(self, surface, camera, point) -> None:
+        center = camera.world_to_screen(point.pos)
+        icon = self.sprite(f"pickup_{point.source_id}")
+        if icon is None:
+            self.draw_hexagon(surface, center, point.radius, point.display_class)
+            return
+        # Anel na cor da classe (GDD: ciano/âmbar) mantém a leitura do tipo de reagente.
+        color = config.REAGENT_CLASS_COLORS[point.display_class]
+        pygame.draw.circle(surface, _shade(color, 0.5), center, point.radius + 5, 2)
+        surface.blit(icon, icon.get_rect(center=center))
+
     def draw_hexagon(self, surface, center, radius: float, item_class: str) -> None:
+        icon = self.sprite(f"icon_{item_class}")
+        if icon is not None:  # ícone de vidraria por classe (HUD, bancada, ficha)
+            size = round(radius * 2.6)
+            scaled = self._scaled(f"icon_{item_class}", (size, size))
+            surface.blit(scaled, scaled.get_rect(center=(round(center[0]), round(center[1]))))
+            return
         color = config.REAGENT_CLASS_COLORS[item_class]
         points = self._hexagon_points(center, radius)
         pygame.draw.polygon(surface, _shade(color, 0.45), points)
@@ -313,8 +457,8 @@ class AssetManager:
     def _draw_acid_puddle(self, overlay, camera, puddle) -> None:
         points = [camera.world_to_screen(p) for p in self._blob_outline(puddle.seed, puddle.pos, puddle.radius, puddle.time * 0.4, 0.06)]
         if puddle.state == ACTIVE:
-            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 110), points)
-            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 200), points, 2)
+            self._dirty.append(pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 110), points))
+            self._dirty.append(pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 200), points, 2))
             self._draw_bubbles(overlay, camera, puddle, count=6, color=config.COLOR_TOXIC, alpha=150, rise=4)
             if puddle.partial_timer > 0:  # neutralização parcial: efervescência curta
                 fade = puddle.partial_timer / config.PARTIAL_REACTION_FLASH
@@ -323,8 +467,8 @@ class AssetManager:
         # Reagindo: o verde dá lugar ao branco do CaSO4 enquanto o CO2 borbulha.
         t = puddle.reaction_progress
         color = _blend(config.COLOR_TOXIC, config.COLOR_ACID_NEUTRALIZED, t)
-        pygame.draw.polygon(overlay, (*color, round(110 - 60 * t)), points)
-        pygame.draw.polygon(overlay, (*color, round(200 - 120 * t)), points, 2)
+        self._dirty.append(pygame.draw.polygon(overlay, (*color, round(110 - 60 * t)), points))
+        self._dirty.append(pygame.draw.polygon(overlay, (*color, round(200 - 120 * t)), points, 2))
         if puddle.state != DONE:
             self._draw_bubbles(overlay, camera, puddle, count=40, color=(240, 250, 240), alpha=230, rise=18)
 
@@ -337,7 +481,7 @@ class AssetManager:
             x = puddle.pos.x + math.cos(angle) * dist
             y = puddle.pos.y + math.sin(angle) * dist - cycle * rise
             size = 2 + round(3 * math.sin(cycle * math.pi))
-            pygame.draw.circle(overlay, (*color, round(alpha * (1 - cycle))), camera.world_to_screen((x, y)), size, 1)
+            self._dirty.append(pygame.draw.circle(overlay, (*color, round(alpha * (1 - cycle))), camera.world_to_screen((x, y)), size, 1))
 
     def _draw_grate(self, surface, camera, grate) -> None:
         rect = camera.rect_to_screen(grate.rect)
@@ -369,13 +513,23 @@ class AssetManager:
             outline = self._blob_outline(cloud.seed, cloud.pos, cloud.radius * 1.06, cloud.time, 0.14)
             points = [camera.world_to_screen(p) for p in outline]
             pulse = 0.5 + 0.5 * math.sin(cloud.time * 2.0 + cloud.seed)
-            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, round(55 + 25 * pulse)), points)
-            pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 150), points, 2)
-        surface.blit(overlay, (0, 0))
+            self._dirty.append(pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, round(55 + 25 * pulse)), points))
+            self._dirty.append(pygame.draw.polygon(overlay, (*config.COLOR_TOXIC, 150), points, 2))
+        self._commit_overlay(surface)
 
     def _draw_bear_trap(self, surface, camera, world, trap, debug: bool) -> None:
         center = camera.world_to_screen(trap.pos)
         r = trap.radius
+        icon = self.sprite("trap_armed" if trap.armed else "trap_sprung")
+        if icon is not None:
+            hidden = trap.armed and not debug and world.floor_at(trap.pos) == "grass"
+            if hidden:  # oculta na vegetação: quase transparente
+                icon = icon.copy()
+                icon.set_alpha(70)
+            surface.blit(icon, icon.get_rect(center=center))
+            if debug:
+                pygame.draw.circle(surface, config.COLOR_DEBUG, center, r, 1)
+            return
         if trap.armed:
             color = config.COLOR_BEAR_TRAP
             floor = world.floor_at(trap.pos)
@@ -416,10 +570,10 @@ class AssetManager:
             fade = 1 - event.progress
             rings.append((camera.world_to_screen(event.pos), radius, fade))
         for center, radius, fade in rings:  # preenchimentos primeiro...
-            pygame.draw.circle(overlay, (*config.COLOR_SOUND_RING, round(22 * fade)), center, radius)
+            self._dirty.append(pygame.draw.circle(overlay, (*config.COLOR_SOUND_RING, round(22 * fade)), center, radius))
         for center, radius, fade in rings:  # ...contornos por cima
-            pygame.draw.circle(overlay, (*config.COLOR_SOUND_RING, round(190 * fade)), center, radius, 2)
-        surface.blit(overlay, (0, 0))
+            self._dirty.append(pygame.draw.circle(overlay, (*config.COLOR_SOUND_RING, round(190 * fade)), center, radius, 2))
+        self._commit_overlay(surface)
 
     # ------------------------------------------------------------------
     # Jogador
@@ -446,6 +600,17 @@ class AssetManager:
         # Corpo sobe e cresce levemente no ápice do pulo.
         body_radius = round(player.radius * (1 + 0.25 * lift / config.JUMP_HEIGHT))
         center = (ground_x, ground_y - round(lift))
+        if self.sprites.get("player") is not None and self.use_sprites:
+            name = "player"
+            if player.posture is Posture.SNEAK:  # agachado: tom mais escuro (cache próprio)
+                name = "player_sneak"
+                if name not in self.sprites:
+                    dark = self.sprites["player"].copy()
+                    dark.fill((175, 175, 175), special_flags=pygame.BLEND_RGB_MULT)
+                    self.sprites[name] = dark
+            body = self._rotated(name, player.facing, body_radius / player.radius)
+            surface.blit(body, body.get_rect(center=center))
+            return
         color = config.COLOR_PLAYER
         if player.posture is Posture.SNEAK:
             color = _shade(color, 0.7)  # agachado: tom mais escuro
@@ -520,13 +685,13 @@ class AssetManager:
     # ------------------------------------------------------------------
     # Telas e depuração
     # ------------------------------------------------------------------
-    def draw_game_over(self, surface: pygame.Surface, summary: str = "") -> None:
+    def draw_game_over(self, surface: pygame.Surface, summary: str = "", hint_text: str = "Pressione R para reiniciar") -> None:
         shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
         shade.fill((0, 0, 0, 170))
         surface.blit(shade, (0, 0))
         cx, cy = surface.get_width() // 2, surface.get_height() // 2
         title = self.big_font.render("GAME OVER", True, config.COLOR_GAMEOVER_TEXT)
-        hint = self.medium_font.render("Pressione R para reiniciar", True, config.COLOR_DEBUG_TEXT)
+        hint = self.medium_font.render(hint_text, True, config.COLOR_DEBUG_TEXT)
         surface.blit(title, title.get_rect(center=(cx, cy - 30)))
         if summary:
             info = self.medium_font.render(summary, True, config.COLOR_UI_HIGHLIGHT)
