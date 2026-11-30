@@ -8,7 +8,7 @@ industriais), **descobre** as reações certas e as usa para vencer barreiras: p
 ácido sulfúrico, grades enferrujadas, nuvens de cloro, fechaduras emperradas e portões
 de aço que só cedem à termita. Tudo isso enquanto evita zumbis que enxergam e ouvem.
 
-Projeto da disciplina de Introdução à Programação (5º semestre).
+Projeto da disciplina de Introdução à Programação.
 
 ## Como rodar
 
