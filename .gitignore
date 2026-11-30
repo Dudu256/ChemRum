@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 saves/
 .vscode/
+
+# Faixa de música própria (uso pessoal, não vai para o GitHub)
+assets/music/custom.*

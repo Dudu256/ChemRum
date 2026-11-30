@@ -16,12 +16,19 @@ from src.world.collision import circle_circle_push, circle_rect_push, resolve_ci
 
 WALL = "#"
 CAR = "c"            # carcaça de carro: sólida e opaca
-LOW_OBSTACLE = "o"   # entulho baixo: bloqueia andando, pode ser pulado, não bloqueia a visão
+SHELF = "h"          # prateleira de farmácia/loja: sólida e opaca
+MACHINE = "m"        # maquinário de fábrica: sólido e opaco
+TANK = "k"           # silo/tanque: sólido e opaco
+FENCE = "f"          # cerca de arame: sólida, mas dá para ver através dela
+LOW_OBSTACLE = "o"   # tronco caído: bloqueia andando, pode ser pulado, não bloqueia a visão
+RUBBLE = "r"         # monte de escombros: baixo (pulável)
+BARREL = "b"         # tambor químico: baixo (pulável)
 FLOOR = "."
 SPAWN = "P"
 
-SOLID_TILES = {WALL, CAR}
-OPAQUE_TILES = {WALL, CAR}
+SOLID_TILES = {WALL, CAR, SHELF, MACHINE, TANK, FENCE}
+OPAQUE_TILES = {WALL, CAR, SHELF, MACHINE, TANK}
+LOW_TILES = {LOW_OBSTACLE, RUBBLE, BARREL}
 
 
 class GridWorld:
@@ -90,7 +97,7 @@ class GridWorld:
         for row in range(first_row, last_row + 1):
             for col in range(first_col, last_col + 1):
                 kind = self.tile_at(col, row)
-                if kind in SOLID_TILES or (include_low and kind == LOW_OBSTACLE):
+                if kind in SOLID_TILES or (include_low and kind in LOW_TILES):
                     rects.append(self.tile_rect(col, row))
         for obj in self.interactables:  # grades e portas trancadas
             blocking = obj.blocking_rect
@@ -123,7 +130,8 @@ class GridWorld:
         return self.tile_at(col, row) in OPAQUE_TILES
 
     def vision_circles(self):
-        return self.trees
+        smoke = getattr(self, "smoke", None)   # bombas de fumaça acesas (SmokeBombs do jogo)
+        return self.trees + smoke.circles() if smoke is not None else self.trees
 
     def vision_rects(self):
         """Estruturas dinâmicas que bloqueiam a visão (portas fechadas; grades não)."""
@@ -132,7 +140,7 @@ class GridWorld:
 
     def nav_passable(self, col: int, row: int) -> bool:
         """Tile por onde um zumbi consegue andar (não pula entulho)."""
-        if self.tile_at(col, row) in SOLID_TILES | {LOW_OBSTACLE}:
+        if self.tile_at(col, row) in SOLID_TILES | LOW_TILES:
             return False
         rect = self.tile_rect(col, row)
         if any(obj.blocking_rect is not None and obj.blocking_rect.colliderect(rect) for obj in self.interactables):

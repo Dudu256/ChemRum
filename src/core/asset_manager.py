@@ -13,13 +13,20 @@ import pygame
 
 import config
 from src.entities.interactables import (
-    ACTIVE, DONE, AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud,
+    ACTIVE, DONE, AcidPuddle, BearTrap, CollectionPoint, ElectricDoor, LockedDoor, RustedGrate, SteelGate, ToxicCloud,
+    UnlabeledShelf,
 )
 from src.entities.player import Posture
 from src.core.particles import ParticleSystem
 from src.entities.zombie import ZombieState
 from src.systems import vision
-from src.world.grid_world import CAR, LOW_OBSTACLE, WALL
+from src.world.grid_world import BARREL, CAR, FENCE, LOW_OBSTACLE, MACHINE, RUBBLE, SHELF, TANK, WALL
+
+# Tiles de cenário com sprite próprio (nome do arquivo) e cor de reserva (primitiva).
+PROP_TILES = {
+    RUBBLE: ("rubble", (118, 116, 110)), SHELF: ("shelf", (96, 80, 62)), MACHINE: ("machine", (78, 82, 88)),
+    BARREL: ("barrel", (40, 90, 170)), TANK: ("tank", (150, 154, 158)), FENCE: ("fence", (150, 155, 160)),
+}
 
 FLOOR_CACHE_LIMIT = 6  # pedaços de piso pré-renderizados mantidos em memória
 ROTATION_STEP = 6      # graus: sprites girados são guardados em cache a cada 6°
@@ -53,6 +60,8 @@ class AssetManager:
             "normal": self._font(15),
             "bold": self._font(16, bold=True),
             "title": self._font(19, bold=True),
+            "tiny": self._font(11, bold=True),
+            "headline": self._font(30, bold=True),
         }
         self._shadow_cache = {}
         self._floor_cache = {}
@@ -196,11 +205,34 @@ class AssetManager:
                 self._floor_cache[key] = self._build_floor_surface(floor_grid, size, key)
             surface.blit(self._floor_cache[key], (origin[0] - ox, origin[1] - oy))
 
+    @staticmethod
+    def _draw_prop_primitive(surface, kind, rect) -> None:
+        color = PROP_TILES[kind][1]
+        if kind in (BARREL, TANK):  # redondos
+            radius = rect.width // 2 - (7 if kind == BARREL else 2)
+            pygame.draw.circle(surface, color, rect.center, radius)
+            pygame.draw.circle(surface, _shade(color, 0.6), rect.center, radius, 2)
+        elif kind == FENCE:
+            for i in range(0, rect.width, 8):
+                pygame.draw.line(surface, color, (rect.left + i, rect.top), (rect.left + i, rect.bottom), 1)
+            pygame.draw.line(surface, color, (rect.left, rect.centery), (rect.right, rect.centery), 3)
+        elif kind == RUBBLE:
+            for dx, dy, r in ((-10, 4, 9), (8, -6, 8), (6, 10, 7), (-6, -10, 6)):
+                pygame.draw.circle(surface, color, (rect.centerx + dx, rect.centery + dy), r)
+        else:  # prateleira / máquina
+            inner = rect.inflate(-4, -8)
+            pygame.draw.rect(surface, color, inner, border_radius=3)
+            pygame.draw.rect(surface, _shade(color, 0.6), inner, 2, border_radius=3)
+            if kind == MACHINE:
+                pygame.draw.rect(surface, (230, 190, 40), (inner.left, inner.top, inner.width, 4))
+
     def _tile_sprite(self, world, kind: str, col: int, row: int):
         if kind == WALL:
             return self.sprite(f"wall_{(col * 7 + row * 13) % 3}")  # variação fixa por posição
         if kind == LOW_OBSTACLE:
             return self.sprite("log")
+        if kind in PROP_TILES:
+            return self.sprite(PROP_TILES[kind][0])
         if kind == CAR:
             # Carros ocupam 2 tiles: conta a sequência para usar metade esquerda/direita.
             start = col
@@ -234,6 +266,8 @@ class AssetManager:
                 inner = screen_rect.inflate(-8, -8)
                 pygame.draw.rect(surface, config.COLOR_LOW_OBSTACLE, inner, border_radius=4)
                 pygame.draw.rect(surface, config.COLOR_LOW_OBSTACLE_EDGE, inner, 2, border_radius=4)
+            elif kind in PROP_TILES:
+                self._draw_prop_primitive(surface, kind, screen_rect)
         view = camera.view_rect.inflate(80, 80)
         for center, radius in world.trees:  # troncos grossos (GDD §6: círculo verde-escuro)
             if not view.collidepoint(center):
@@ -338,6 +372,8 @@ class AssetManager:
                 self._draw_bear_trap(surface, camera, world, obj, debug)
             elif isinstance(obj, CollectionPoint) and not obj.collected:
                 self._draw_pickup(surface, camera, obj)
+            elif isinstance(obj, UnlabeledShelf):
+                self._draw_unlabeled_shelf(surface, camera, obj)
 
     def draw_structures(self, surface, camera, world) -> None:
         """Estruturas sólidas dinâmicas (grades, portas), desenhadas sobre as paredes."""
@@ -345,14 +381,83 @@ class AssetManager:
         for obj in world.interactables:
             if isinstance(obj, RustedGrate) and obj.state != DONE and view.colliderect(obj.rect):
                 self._draw_grate(surface, camera, obj)
+            elif isinstance(obj, SteelGate) and obj.state != DONE and view.colliderect(obj.rect):
+                self._draw_steel_gate(surface, camera, obj)
             elif isinstance(obj, LockedDoor) and view.colliderect(obj.rect):
                 self._draw_door(surface, camera, obj)
+            elif isinstance(obj, ElectricDoor) and view.colliderect(obj.rect):
+                self._draw_electric_door(surface, camera, obj)
+
+    @staticmethod
+    def _draw_unlabeled_shelf(surface, camera, shelf) -> None:
+        """Caixote com três frascos de pó branco (os já analisados ganham tampa verde ou somem)."""
+        x, y = camera.world_to_screen(shelf.pos)
+        box = pygame.Rect(0, 0, 34, 20)
+        box.center = (x, y + 4)
+        if shelf.interactive:
+            pygame.draw.circle(surface, (255, 170, 80), (x, y), shelf.radius + 6, 2)
+        pygame.draw.rect(surface, (110, 80, 50), box, border_radius=3)
+        pygame.draw.rect(surface, (60, 40, 25), box, 2, border_radius=3)
+        for i, state in enumerate(shelf.states):
+            if state == "lost":
+                continue
+            cx = box.left + 7 + i * 10
+            pygame.draw.rect(surface, (235, 235, 228), (cx - 4, box.top - 8, 8, 12), border_radius=2)
+            cap = (110, 220, 120) if state == "ok" else (90, 70, 50)
+            pygame.draw.rect(surface, cap, (cx - 4, box.top - 11, 8, 4))
+
+    @staticmethod
+    def _draw_electric_door(surface, camera, door) -> None:
+        """Porta de aço com faixa de perigo e a caixa da bobina (raio amarelo); aberta, recolhe."""
+        rect = camera.rect_to_screen(door.rect)
+        steel = (96, 104, 114)
+        if door.is_open:
+            leaf = pygame.Rect(rect.left, rect.top, 8, rect.height)
+            pygame.draw.rect(surface, steel, leaf)
+            pygame.draw.rect(surface, (40, 44, 50), leaf, 1)
+            return
+        pygame.draw.rect(surface, steel, rect)
+        stripe = pygame.Rect(rect.left, rect.centery - 5, rect.width, 10)
+        pygame.draw.rect(surface, (230, 190, 40), stripe)
+        for k in range(rect.left - 10, rect.right, 10):
+            pygame.draw.line(surface, (30, 30, 30), (k, stripe.bottom), (k + 10, stripe.top), 3)
+        pygame.draw.rect(surface, (40, 44, 50), rect, 2)
+        box = pygame.Rect(0, 0, 14, 12)
+        box.center = (rect.centerx, rect.top + 9)
+        pygame.draw.rect(surface, (30, 34, 40), box, border_radius=2)
+        bx, by = box.center
+        pygame.draw.lines(surface, (255, 220, 60), False, [(bx + 2, by - 5), (bx - 2, by), (bx + 2, by), (bx - 2, by + 5)], 2)
+
+    @staticmethod
+    def _draw_steel_gate(surface, camera, gate) -> None:
+        """Chapa de aço rebitada; durante a termita, brilha branco-alaranjado e escorre ferro líquido."""
+        rect = camera.rect_to_screen(gate.rect)
+        steel = (112, 118, 126)
+        pygame.draw.rect(surface, steel, rect)
+        for i in range(1, 3):
+            y = rect.top + i * rect.height // 3
+            pygame.draw.line(surface, _shade(steel, 0.7), (rect.left, y), (rect.right, y), 2)
+        for cx in (rect.left + 6, rect.right - 7):
+            for cy in (rect.top + 6, rect.centery, rect.bottom - 7):
+                pygame.draw.circle(surface, _shade(steel, 1.3), (cx, cy), 2)
+        pygame.draw.rect(surface, (48, 52, 58), rect, 2)
+        if gate.state != ACTIVE:
+            t = gate.reaction_progress
+            glow = _blend((255, 140, 40), (255, 250, 220), 0.5 + 0.5 * math.sin(t * 40))
+            radius = round(6 + 16 * t)
+            pygame.draw.circle(surface, glow, rect.center, radius)
+            drip = round(rect.height * 0.5 * t)
+            pygame.draw.line(surface, (255, 170, 60), rect.center, (rect.centerx, rect.centery + drip), 4)
 
     @staticmethod
     def lock_heat_color(lock):
-        """Latão que avermelha conforme esquenta (0 °C extra = latão, 260 °C = brasa)."""
-        span = config.LOCK_OVERHEAT - config.LOCK_AMBIENT_TEMP
-        return _blend(config.COLOR_BRASS, config.COLOR_HOT, max(0.0, min(1.0, lock.delta_t / span)))
+        """Latão que vira brasa conforme esquenta: latão → cobre → laranja → vermelho vivo (trava)."""
+        t = max(0.0, min(1.0, lock.delta_t / (lock.overheat - config.LOCK_AMBIENT_TEMP)))
+        stops = [(0.0, config.COLOR_BRASS), (0.55, (214, 128, 58)), (0.8, (240, 100, 36)), (1.0, (255, 54, 30))]
+        for (t0, c0), (t1, c1) in zip(stops, stops[1:]):
+            if t <= t1:
+                return _blend(c0, c1, (t - t0) / (t1 - t0))
+        return stops[-1][1]
 
     def _draw_door(self, surface, camera, door) -> None:
         rect = camera.rect_to_screen(door.rect)
@@ -376,32 +481,86 @@ class AssetManager:
             pygame.draw.line(surface, config.COLOR_TEMP_DANGER, (rect.centerx - 5, rect.centery + 5), (rect.centerx + 5, rect.centery - 5), 2)
 
     def draw_lock_cylinder(self, surface, center, radius: int, lock, time: float) -> None:
-        """Corte transversal: corpo de latão, folga dilatada e núcleo de aço com pinos.
+        """Corte transversal: corpo de latão, folga dilatada e núcleo de aço que gira com a chave.
 
         A folga real é de micrômetros; aqui ela é exagerada (1 µm ≈ 0,6 px)
-        só para ficar visível.
+        só para ficar visível. Os pinos estão partidos na linha de cisalhamento:
+        a metade de baixo gira com o núcleo, a de cima fica no corpo.
         """
-        gap_px = max(0, round(lock.gap_um * 0.6))
-        core_radius = radius - 22
-        pygame.draw.circle(surface, self.lock_heat_color(lock), center, radius)            # corpo de latão
-        pygame.draw.circle(surface, (25, 25, 28), center, core_radius + gap_px)            # folga
-        pygame.draw.circle(surface, config.COLOR_STEEL, center, core_radius)                # núcleo de aço
-        pygame.draw.circle(surface, _shade(config.COLOR_STEEL, 0.6), center, core_radius, 2)
-        for i in range(5):  # pinos
-            angle = -math.pi / 2 + (i - 2) * 0.32
-            inner = (center[0] + math.cos(angle) * (core_radius - 26), center[1] + math.sin(angle) * (core_radius - 26))
-            outer = (center[0] + math.cos(angle) * (core_radius + gap_px + 10), center[1] + math.sin(angle) * (core_radius + gap_px + 10))
-            pygame.draw.line(surface, _shade(config.COLOR_STEEL, 1.25), inner, outer, 5)
-        pygame.draw.rect(surface, (30, 30, 34), (center[0] - 5, center[1] - 18, 10, 36), border_radius=3)  # fenda da chave
-        pygame.draw.circle(surface, _shade(config.COLOR_BRASS, 0.55), center, radius, 3)
-        if lock.clec_timer > 0:  # pulso visual do "clec"
+        cx, cy = center
+        heat = max(0.0, min(1.15, lock.delta_t / (lock.overheat - config.LOCK_AMBIENT_TEMP)))
+        body = self.lock_heat_color(lock)
+        gap_px = max(1, round(lock.gap_um * 0.6))
+        core_r = radius - 26
+        slip_jitter = math.sin(time * 70) * 0.06 * lock.torque_cooldown
+        angle = -lock.turn_progress * math.pi / 2 + slip_jitter
+
+        def rot(px, py):  # gira um ponto relativo ao centro junto com o núcleo
+            c, s = math.cos(angle), math.sin(angle)
+            return cx + px * c - py * s, cy + px * s + py * c
+
+        if heat > 0.35:  # halo de brasa
+            glow = pygame.Surface((radius * 4, radius * 4), pygame.SRCALPHA)
+            for i in range(6):
+                alpha = round(36 * (heat - 0.3) * (1 - i / 6))
+                pygame.draw.circle(glow, (*body, alpha), (radius * 2, radius * 2), round(radius * (1.08 + i * 0.12)))
+            surface.blit(glow, (cx - radius * 2, cy - radius * 2))
+        for i in range(7):  # corpo com volume (borda escura, miolo claro)
+            pygame.draw.circle(surface, _shade(body, 0.62 + i * 0.07), center, round(radius - i * 3))
+        for i in range(48):  # serrilhado da borda
+            a = math.tau * i / 48
+            pygame.draw.line(surface, _shade(body, 0.5),
+                             (cx + math.cos(a) * (radius - 1), cy + math.sin(a) * (radius - 1)),
+                             (cx + math.cos(a) * (radius - 7), cy + math.sin(a) * (radius - 7)), 2)
+        pygame.draw.circle(surface, (16, 14, 14), center, core_r + gap_px)  # folga
+        if lock.in_window and not lock.jammed:  # folga "certa": a luz verde vaza pela fresta
+            pulse = 0.6 + 0.4 * math.sin(time * 8)
+            pygame.draw.circle(surface, _shade(config.COLOR_TEMP_IDEAL, pulse), center, core_r + gap_px, max(2, gap_px - 2))
+
+        steel = config.COLOR_STEEL
+        for i in range(5):  # núcleo de aço com volume
+            pygame.draw.circle(surface, _shade(steel, 0.7 + i * 0.08), center, round(core_r - i * 4))
+        pygame.draw.circle(surface, _shade(steel, 0.45), center, core_r, 2)
+        for i in range(5):  # pinos (metade do corpo fixa, metade do núcleo girando)
+            a = -math.pi / 2 + (i - 2) * 0.3
+            ca, sa = math.cos(a), math.sin(a)
+            driver_in, driver_out = core_r + gap_px, core_r + gap_px + 18
+            pygame.draw.line(surface, _shade(body, 0.45), (cx + ca * driver_in, cy + sa * driver_in),
+                             (cx + ca * driver_out, cy + sa * driver_out), 7)
+            pygame.draw.line(surface, (220, 222, 228), rot(ca * (core_r - 30), sa * (core_r - 30)), rot(ca * (core_r - 1), sa * (core_r - 1)), 7)
+            pygame.draw.circle(surface, _shade(steel, 0.5), [round(v) for v in rot(ca * (core_r - 30), sa * (core_r - 30))], 3)
+        keyway = [rot(-6, -26), rot(6, -26), rot(6, 22), rot(-6, 22)]
+        pygame.draw.polygon(surface, (24, 24, 28), keyway)
+        # Chave de tensão: haste no rasgo + cabeça para fora, girando junto.
+        key_color = (226, 196, 90)
+        pygame.draw.polygon(surface, key_color, [rot(-3, -18), rot(3, -18), rot(3, 40), rot(-3, 40)])
+        head = [round(v) for v in rot(0, 52)]
+        pygame.draw.circle(surface, key_color, head, 15)
+        pygame.draw.circle(surface, _shade(key_color, 0.55), head, 15, 3)
+        pygame.draw.circle(surface, (30, 30, 34), head, 5)
+
+        if lock.clec_timer > 0:  # pulso do "clec"
             t = 1 - lock.clec_timer / config.LOCK_CLEC_FLASH
-            pygame.draw.circle(surface, config.COLOR_TEMP_IDEAL, center, round(radius + 6 + 30 * t), 3)
-        if lock.heating and not lock.jammed and not lock.unlocked:  # chama do maçarico
-            flicker = 0.75 + 0.25 * math.sin(time * 40)
-            tip = (center[0] - radius - 8, center[1])
-            pygame.draw.polygon(surface, (255, 170, 40), [(tip[0] - 46, center[1] - 9), tip, (tip[0] - 46, center[1] + 9)])
-            pygame.draw.polygon(surface, (120, 180, 255), [(tip[0] - 40, center[1] - 4), (tip[0] - 40 + 30 * flicker, center[1]), (tip[0] - 40, center[1] + 4)])
+            for k in range(2):
+                pygame.draw.circle(surface, config.COLOR_TEMP_IDEAL, center, round(radius + 8 + 50 * t + k * 14), max(1, 4 - k * 2))
+        if lock.jammed:
+            pulse = 0.5 + 0.5 * math.sin(time * 9)
+            pygame.draw.circle(surface, _shade(config.COLOR_TEMP_DANGER, 0.6 + 0.4 * pulse), center, radius + 5, 4)
+        elif lock.unlocked:
+            pygame.draw.circle(surface, config.COLOR_UI_OK, center, radius + 5, 4)
+        if heat > 0.25:  # ar quente tremulando acima do latão
+            for k in range(3):
+                pts = []
+                for j in range(14):
+                    y = cy - radius - 6 - j * 6
+                    x = cx + (k - 1) * 38 + math.sin(time * 6 + j * 0.7 + k * 2) * 6
+                    pts.append((x, y))
+                color = _blend((90, 90, 90), body, 0.6)
+                alpha_color = (*color, round(min(1.0, heat) * 90))
+                line_surf = pygame.Surface((80, 100), pygame.SRCALPHA)
+                local = [(x - (cx - 40 + (k - 1) * 38), y - (cy - radius - 96)) for x, y in pts]
+                pygame.draw.lines(line_surf, alpha_color, False, local, 2)
+                surface.blit(line_surf, (cx - 40 + (k - 1) * 38, cy - radius - 96))
 
     # ------------------------------------------------------------------
     # Reagentes (hexágono com borda, cor por classe — GDD §6)
@@ -437,6 +596,30 @@ class AssetManager:
         pygame.draw.polygon(surface, _shade(color, 0.45), points)
         pygame.draw.polygon(surface, color, points, 2)
         pygame.draw.circle(surface, color, (round(center[0]), round(center[1])), max(2, round(radius * 0.25)))
+
+    def draw_item_icon(self, surface, item_id: str, item_class: str, center, size: int, alpha: int = 255) -> None:
+        """Ícone próprio do item (frasco, pó, ferramenta...) com `size` px; hexágono da classe como reserva."""
+        name = f"item_{item_id}"
+        if self.sprite(name) is None:
+            self.draw_hexagon(surface, center, size * 0.3, item_class)
+            return
+        icon = self._scaled(name, (size, size))
+        if alpha < 255:
+            icon = icon.copy()
+            icon.set_alpha(alpha)
+        surface.blit(icon, icon.get_rect(center=(round(center[0]), round(center[1]))))
+
+    def draw_effect_icon(self, surface, kind: str, center, size: int) -> None:
+        """Ícone do efeito de uma síntese: heal (coração), armor (placa) ou gas_filter (máscara)."""
+        key = ("effect", kind, size)
+        if key not in self._sprite_cache:
+            base = {"heal": lambda: self.icon("heart_full"), "armor": lambda: self.icon("armor_full"),
+                    "gas_filter": self._make_gas_mask}[kind]()
+            w, h = base.get_size()
+            scale = size / max(w, h)
+            self._sprite_cache[key] = pygame.transform.smoothscale(base, (round(w * scale), round(h * scale)))
+        icon = self._sprite_cache[key]
+        surface.blit(icon, icon.get_rect(center=(round(center[0]), round(center[1]))))
 
     # ------------------------------------------------------------------
     # Barreiras químicas
@@ -641,6 +824,25 @@ class AssetManager:
         pygame.draw.polygon(icon, config.COLOR_ICON_OUTLINE, shape, 2)
         return icon
 
+    @staticmethod
+    def _make_gas_mask() -> pygame.Surface:
+        """Máscara de gás de frente (efeito do filtro de carvão ativado)."""
+        icon = pygame.Surface((96, 96), pygame.SRCALPHA)
+        outline = config.COLOR_ICON_OUTLINE
+        face = [(20, 22), (48, 10), (76, 22), (80, 52), (64, 80), (32, 80), (16, 52)]
+        pygame.draw.polygon(icon, (88, 96, 92), face)
+        pygame.draw.polygon(icon, outline, face, 5)
+        for cx in (34, 62):  # lentes
+            pygame.draw.circle(icon, (60, 220, 230), (cx, 40), 12)
+            pygame.draw.circle(icon, (200, 250, 255), (cx - 4, 36), 4)
+            pygame.draw.circle(icon, outline, (cx, 40), 13, 4)
+        pygame.draw.circle(icon, (58, 62, 60), (48, 74), 17)  # filtro
+        for r in (17, 10):
+            pygame.draw.circle(icon, outline, (48, 74), r, 4)
+        for dx in (-5, 0, 5):
+            pygame.draw.line(icon, outline, (48 + dx, 68), (48 + dx, 80), 2)
+        return icon
+
     def icon(self, name: str) -> pygame.Surface:
         if not self._icons:
             self._icons = {
@@ -685,6 +887,20 @@ class AssetManager:
     # ------------------------------------------------------------------
     # Telas e depuração
     # ------------------------------------------------------------------
+    def draw_victory(self, surface: pygame.Surface, summary: str, hint_text: str) -> None:
+        shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+        shade.fill((0, 10, 6, 185))
+        surface.blit(shade, (0, 0))
+        cx, cy = surface.get_width() // 2, surface.get_height() // 2
+        title = self.big_font.render("VOCÊ ESCAPOU!", True, config.COLOR_UI_OK)
+        subtitle = self.medium_font.render("Saída da zona de colapso alcançada — 15 setores vencidos", True, config.COLOR_UI_TEXT)
+        info = self.medium_font.render(summary, True, config.COLOR_UI_HIGHLIGHT)
+        hint = self.medium_font.render(hint_text, True, config.COLOR_DEBUG_TEXT)
+        surface.blit(title, title.get_rect(center=(cx, cy - 60)))
+        surface.blit(subtitle, subtitle.get_rect(center=(cx, cy)))
+        surface.blit(info, info.get_rect(center=(cx, cy + 40)))
+        surface.blit(hint, hint.get_rect(center=(cx, cy + 90)))
+
     def draw_game_over(self, surface: pygame.Surface, summary: str = "", hint_text: str = "Pressione R para reiniciar") -> None:
         shade = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
         shade.fill((0, 0, 0, 170))

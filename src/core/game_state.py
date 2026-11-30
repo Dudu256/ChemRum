@@ -8,19 +8,23 @@ from enum import Enum, auto
 
 
 class GameState(Enum):
+    MENU = auto()       # lobby (tela inicial): novo jogo, continuar, configurações, manual
     PLAYING = auto()
     CRAFTING = auto()   # bancada (mistura livre) aberta; a simulação continua rodando
     ANALYZING = auto()  # ficha de análise de um obstáculo; jogador parado, mundo segue
     LOCKPICK = auto()   # minigame da fechadura; o jogador fica parado, o mundo segue
+    MINIGAME = auto()   # minigames de reações (titulação, chama, pilha...); idem
     PAUSED = auto()     # menu ESC: a simulação congela (o dt não é aplicado)
     GAMEOVER = auto()
+    VICTORY = auto()    # atravessou o portão final do Setor 15
 
 
 # Estados em que a simulação do mundo avança a cada quadro.
-SIMULATED_STATES = {GameState.PLAYING, GameState.CRAFTING, GameState.ANALYZING, GameState.LOCKPICK}
+SIMULATED_STATES = {GameState.PLAYING, GameState.CRAFTING, GameState.ANALYZING, GameState.LOCKPICK,
+                    GameState.MINIGAME}
 
 # Estados em que as mãos do jogador estão ocupadas (não anda).
-FROZEN_PLAYER_STATES = {GameState.ANALYZING, GameState.LOCKPICK}
+FROZEN_PLAYER_STATES = {GameState.ANALYZING, GameState.LOCKPICK, GameState.MINIGAME}
 
 
 class GameStateManager:

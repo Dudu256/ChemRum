@@ -1,26 +1,28 @@
-"""Geração procedural contínua por setores (GDD §4 e Roteiro Etapa 6).
+"""Geração procedural dos 15 setores da campanha (GDD §4, Roteiro Etapa 6).
 
-Estrutura de um setor (42 x 24 tiles), sempre ligado ao seguinte pela
-direita, sem telas de carregamento:
+Estrutura de um setor (42 x 24 tiles), ligado ao seguinte pela direita,
+sem telas de carregamento:
 
     cols 0-5   faixa do portão: corredor na linha 6 com o GARGALO do setor
     cols 6-41  grade de 3 x 2 células (12 x 12) conectadas por passagens
 
-    ######|###########|###########|##########
-    ......G  célula    =  célula   =  célula  ->  próximo setor
-    ######|###########|###########|##########
-
 Cada célula tem uma "cruz" livre (linha e coluna centrais) que liga suas
-passagens: isso garante a conectividade. Os quatro quadrantes em volta da
-cruz recebem desafios, coletas e decoração conforme o bioma.
+passagens e garante a conectividade. Os quadrantes em volta da cruz recebem:
+  * desafios secundários (quartinhos trancados — grade, porta térmica ou
+    trava elétrica —, gás, armadilhas, zumbi vigia),
+    cuja recompensa são os reagentes do PRÓXIMO gargalo (tool-gating);
+  * "construções" do bioma (farmácias, casas destruídas, escombros, carros
+    batidos, galpões com máquinas, tambores químicos, silos, cercas), onde os
+    itens aparecem no lugar que faz sentido (kit de cura na farmácia...).
 
-Tool-gating (regra do GDD): o gargalo do Setor N+1 fica na entrada dele, e
-os reagentes para vencê-lo são colocados como RECOMPENSA dos desafios
-secundários do Setor N. Cada setor gerado é verificado por busca em
-largura (BFS); se algo ficar inalcançável, o setor é gerado de novo.
+Orçamento de itens: só é gerado o que tem uso — os reagentes do próximo
+gargalo e dos desafios do setor (+ uma dose de folga para um erro) e no
+máximo um kit de síntese completo (cura ou armadura). Nada de itens soltos.
+Bônus dos minigames: kit da garrafa de CO2 (setores com zumbis) e, depois do
+maçarico, uma prateleira de frascos sem rótulo (teste de chama).
 
-Biomas: floresta (1) e rodovia (2) -> subúrbio/farmácias (3-4) -> zona
-industrial (5+). Zumbis só a partir do Setor 3.
+Campanha: 15 setores. O Setor 15 termina num portão de aço; atravessá-lo é
+a vitória. Todo setor gerado é verificado por BFS (sem becos sem saída).
 """
 import math
 import random
@@ -30,43 +32,149 @@ from dataclasses import dataclass, field
 import pygame
 
 import config
-from src.entities.interactables import AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud
+from src.entities.interactables import (
+    AcidPuddle, BearTrap, CollectionPoint, ElectricDoor, LockedDoor, RustedGrate, SteelGate, ToxicCloud,
+    UnlabeledShelf,
+)
 from src.entities.zombie import Zombie
-from src.world.grid_world import CAR, FLOOR, LOW_OBSTACLE, SOLID_TILES, WALL, GridWorld
+from src.world.grid_world import (
+    BARREL, CAR, FENCE, FLOOR, LOW_OBSTACLE, MACHINE, RUBBLE, SHELF, SOLID_TILES, TANK, WALL, GridWorld,
+)
 
 COLS, ROWS = config.SECTOR_COLS, config.SECTOR_ROWS
 STRIP, CELL, MAIN_ROW = config.SECTOR_GATE_STRIP, config.SECTOR_CELL, config.SECTOR_MAIN_ROW
+MAX_SECTORS = config.MAX_SECTORS
 T = config.TILE_SIZE
 
-FOREST, HIGHWAY, SUBURB, INDUSTRIAL = "floresta", "rodovia", "suburbio", "industrial"
-SECTOR_NAMES = {1: "FLORESTA DENSA", 2: "RODOVIA ABANDONADA", 3: "RUÍNAS RESIDENCIAIS", 4: "FARMÁCIAS DO SUBÚRBIO"}
-INDUSTRIAL_NAMES = ["ZONA INDUSTRIAL PERIFÉRICA", "COMPLEXO QUÍMICO", "PÁTIO DE TANQUES", "REFINARIA ABANDONADA"]
+FOREST, HIGHWAY, SUBURB, RUINS, INDUSTRIAL, CHEMICAL = (
+    "floresta", "rodovia", "suburbio", "escombros", "industrial", "quimico")
 
-GATE_ACID, GATE_GRATE, GATE_DOOR = "acid", "grate", "door"
+# Os 15 setores da campanha: nome exibido e bioma.
+SECTORS = {
+    1: ("FLORESTA DENSA", FOREST),
+    2: ("RODOVIA ABANDONADA", HIGHWAY),
+    3: ("RUÍNAS RESIDENCIAIS", SUBURB),
+    4: ("FARMÁCIAS DO SUBÚRBIO", SUBURB),
+    5: ("PRAÇA COMERCIAL SAQUEADA", SUBURB),
+    6: ("CENTRO URBANO EM ESCOMBROS", RUINS),
+    7: ("HOSPITAL DESABADO", RUINS),
+    8: ("TERMINAL DE ÔNIBUS", RUINS),
+    9: ("ZONA INDUSTRIAL PERIFÉRICA", INDUSTRIAL),
+    10: ("FUNDIÇÃO ABANDONADA", INDUSTRIAL),
+    11: ("FÁBRICA DE BATERIAS", INDUSTRIAL),
+    12: ("PÁTIO DE TANQUES", INDUSTRIAL),
+    13: ("COMPLEXO QUÍMICO", CHEMICAL),
+    14: ("REFINARIA", CHEMICAL),
+    15: ("ESTAÇÃO DE TRATAMENTO — SAÍDA DA ZONA", CHEMICAL),
+}
 
-# De onde vem cada item (id da fonte em items.json), para as coletas geradas.
+GATE_ACID, GATE_GRATE, GATE_DOOR, GATE_STEEL = "acid", "grate", "door", "steel"
+
+# Gargalo na entrada de cada setor (o 16 é o portão de saída no fim do Setor 15).
+GATES = {
+    2: (GATE_ACID, 2), 3: (GATE_GRATE, 1), 4: (GATE_DOOR, 0), 5: (GATE_ACID, 2),
+    6: (GATE_STEEL, 1), 7: (GATE_GRATE, 1.5), 8: (GATE_DOOR, 0), 9: (GATE_ACID, 3),
+    10: (GATE_STEEL, 1), 11: (GATE_GRATE, 1.5), 12: (GATE_ACID, 3), 13: (GATE_DOOR, 0),
+    14: (GATE_STEEL, 1), 15: (GATE_ACID, 4), 16: (GATE_STEEL, 1),
+}
+
+# Base disponível para neutralizar ácido, pelo bioma onde ela é encontrada.
+ACID_BASE = {FOREST: "CaCO3", HIGHWAY: "CaCO3", SUBURB: "NaHCO3", RUINS: "CaCO3",
+             INDUSTRIAL: "NaOH", CHEMICAL: "NaOH"}
+
+# Carga de termita: ingredientes da bancada. Fe2O3 e sinalizador são protegidos contra
+# gasto por engano (keep_on_wrong); o Al tem 1 de folga (pode ser perdido numa mistura).
+THERMITE_REWARDS = [{"Fe2O3": 1}, {"Al": 3}, {"sinalizador": 1}]
+HEAL_KIT_CHANCE = 0.3
+ARMOR_KIT_CHANCE = 0.2
+HEAL_KIT = {"C2H5OH": 1, "H2O2": 1, "extrato_vegetal": 1}
+ARMOR_KIT = {"sucata": 1, "H2SO4": 3}
+CO2_KIT_CHANCE = 0.45                 # NaHCO3 + vinagre = garrafa de CO2 (distração)
+CO2_KIT = {"NaHCO3": 1, "vinagre": 1}
+SHELF_CHANCE = 0.5                    # frascos sem rótulo (teste de chama), só com maçarico
+SHELF_TAGS = ("pharmacy", "house", "factory")
+ELECTRIC_CLOSET_ELECTROLYTE = {"vinagre": 2}   # 1 para encher os copos + 1 de folga
+
+# De onde vem cada item (fonte em items.json) e em que construções ele "mora".
 ITEM_SOURCE = {
     "CaCO3": "escombros", "NaHCO3": "bancada_farmacia", "NaOH": "desentupidor", "HCl": "produtos_limpeza",
     "H2SO4": "bateria", "macarico": "caixa_ferramentas", "H2O": "galao_agua", "carvao_ativado": "fogueira_apagada",
     "extrato_vegetal": "babosa", "C2H5OH": "bancada_farmacia", "H2O2": "bancada_farmacia", "sucata": "sucata_metalica",
+    "Al": "latas_aluminio", "Fe2O3": "tambor_ferrugem", "sinalizador": "kit_sinalizacao",
+    "vinagre": "armario_cozinha",
+}
+ITEM_CONTEXT = {
+    "CaCO3": ("rubble", "house"), "NaHCO3": ("pharmacy", "house"), "NaOH": ("house", "drums", "factory"),
+    "HCl": ("pharmacy", "house", "factory"), "H2SO4": ("car", "drums", "factory"), "C2H5OH": ("pharmacy", "house"),
+    "H2O2": ("pharmacy", "house"), "extrato_vegetal": ("camp", "yard", "forest"),
+    "carvao_ativado": ("camp", "forest", "rubble"), "sucata": ("factory", "car", "rubble"),
+    "Al": ("factory", "drums", "car"), "Fe2O3": ("drums", "factory", "tanks"), "sinalizador": ("car",),
+    "H2O": ("camp", "house", "tanks"), "macarico": ("factory", "house", "car"),
+    "vinagre": ("house", "pharmacy", "camp"),
 }
 
-# Linhas das células e a linha central ("cruz") de cada uma.
+# ----------------------------------------------------------------------
+# Construções (prefabs) por bioma. A última linha é a "frente" (virada para
+# a cruz da célula). Legenda: # parede, h prateleira, m máquina, k silo,
+# f cerca, c carro (aos pares), r escombros, b tambor, o tronco, . chão,
+# * lugar de item, T árvore, espaço = não mexe.
+# ----------------------------------------------------------------------
+PREFABS = {
+    FOREST: [
+        ("acampamento", ("camp", "forest"), None, ["T..T", ".o*.", "..*.", "T..."]),
+        ("arvores caidas", ("forest",), None, ["T.o.", "..oT", ".T..", "...."]),
+        ("bosque", ("forest",), None, ["T.T.", ".T.T", "T.*.", "...."]),
+        ("cabana", ("house",), "dirt", ["#####", "#*.h#", "#...#", "#*..#", "##.##"]),
+    ],
+    HIGHWAY: [
+        ("engavetamento", ("car",), None, ["cc..", "..cc", ".*..", "rr.."]),
+        ("barreira", ("car",), None, ["....", "cc.r", "*..r", "rr.."]),
+        ("posto", ("house", "car"), "concrete", ["#####", "#h*h#", "#...#", "##.##", "....."]),
+        ("acampamento", ("camp", "forest"), None, ["T..T", ".o*.", "..*.", "T..."]),
+    ],
+    SUBURB: [
+        ("casa", ("house",), "concrete", ["#####", "#*.h#", "#...#", "#h.*#", "##.##"]),
+        ("farmacia", ("pharmacy",), "concrete", ["#####", "#hhh#", "#*.*#", "#.*.#", "##.##"]),
+        ("casa destruida", ("rubble", "house"), None, ["#r#.", "#.*.", "r..#", ".r.."]),
+        ("quintal", ("yard",), "grass", ["ffff", "fT..", ".*.T", "...."]),
+        ("carros", ("car",), None, ["cc..", "....", ".*cc", "...."]),
+    ],
+    RUINS: [
+        ("escombros", ("rubble",), "dirt", [".rr.", "r*.r", ".rr.", "...."]),
+        ("predio desabado", ("rubble", "house"), "dirt", ["##r##", "#..r#", "r.*..", "#r..#", "#.r.#"]),
+        ("onibus", ("car",), None, ["cc..", "cc.r", "..*.", "r..."]),
+        ("loja saqueada", ("pharmacy", "house"), "concrete", ["#h###", "#..h#", "r.*.#", "#...r", "##.##"]),
+        ("muro caido", ("rubble",), None, ["##.#", "...r", "r.*.", "...."]),
+    ],
+    INDUSTRIAL: [
+        ("galpao", ("factory",), "metal", ["#####", "#m.m#", "#.*.#", "#m.m#", "##.##"]),
+        ("tambores", ("drums",), None, ["bb..", "b*.b", "..bb", "...."]),
+        ("silos", ("tanks",), None, ["k.k.", "....", "k.k.", ".*.."]),
+        ("patio cercado", ("factory", "drums"), "concrete", ["fffff", "fb*bf", "f...f", "fm..f", "ff.ff"]),
+        ("caminhoes", ("car",), None, ["cc..", "..*.", "cc..", "...."]),
+    ],
+    CHEMICAL: [
+        ("reator", ("factory",), "metal", ["#####", "#kmk#", "#.*.#", "#b.b#", "##.##"]),
+        ("parque de tanques", ("tanks",), None, ["kk.k", "....", "k.kk", ".*.."]),
+        ("tubulacoes", ("factory",), "metal", ["mmm.", "....", ".mmm", "*..."]),
+        ("tambores", ("drums",), None, ["bb..", "b*.b", "..bb", "...."]),
+    ],
+}
+PREFAB_TILES = {"#": WALL, "h": SHELF, "m": MACHINE, "k": TANK, "f": FENCE, "c": CAR,
+                "r": RUBBLE, "b": BARREL, "o": LOW_OBSTACLE}
+
+# Objetos pequenos dentro dos quartinhos trancados, por bioma (cantos de trás).
+CLOSET_PROP = {SUBURB: SHELF, RUINS: SHELF, INDUSTRIAL: BARREL, CHEMICAL: MACHINE}
+
 CELL_ROWS = [(1, 11, MAIN_ROW), (13, 22, 17)]
 
 
-def biome_for(index: int) -> str:
-    if index == 1:
-        return FOREST
-    if index == 2:
-        return HIGHWAY
-    if index <= 4:
-        return SUBURB
-    return INDUSTRIAL
-
-
 def sector_name(index: int) -> str:
-    return SECTOR_NAMES.get(index) or INDUSTRIAL_NAMES[(index - 5) % len(INDUSTRIAL_NAMES)]
+    return SECTORS[index][0]
+
+
+def biome_for(index: int) -> str:
+    return SECTORS[index][1]
 
 
 def cell_bounds(ci: int, cj: int):
@@ -81,7 +189,7 @@ def cell_bounds(ci: int, cj: int):
 class GatePlan:
     kind: str
     mols: float = 0.0
-    solution: dict = field(default_factory=dict)   # item -> quantidade necessária
+    solution: dict = field(default_factory=dict)   # o que o jogador precisa ter (ou montar)
 
 
 @dataclass
@@ -123,10 +231,25 @@ class Sector:
     zombies: list
     spawn: pygame.Vector2 = None
     gate: object = None
+    exit_gate: object = None   # só no último setor: o portão final
 
     @property
     def origin_px(self):
         return self.origin_col * T, 0
+
+
+class _Retry(Exception):
+    """Tentativa de geração descartada (sem espaço para um desafio)."""
+
+
+def _pickup(items, origin_px, tile, source_id, gives, purpose) -> CollectionPoint:
+    source = dict(items.source(source_id))
+    source["gives"] = dict(gives)
+    main = next(iter(gives))
+    pos = ((tile[0] + 0.5) * T + origin_px, (tile[1] + 0.5) * T)
+    point = CollectionPoint(pos, source_id, source, items.item_class(main))
+    point.purpose = purpose   # "gargalo" | "desafio" | "kit" (usado nos testes de orçamento)
+    return point
 
 
 # ----------------------------------------------------------------------
@@ -139,31 +262,20 @@ class SectorGenerator:
         self.items = chemistry.items
         self._gates = {}
 
-    # --- Planejamento dos gargalos ------------------------------------
-    def gate_plan(self, index: int) -> GatePlan:
-        """Gargalo na entrada do Setor `index` (determinístico pela semente)."""
-        if index < 2:
+    def gate_plan(self, index: int):
+        """Gargalo na entrada do Setor `index` (16 = portão de saída do Setor 15)."""
+        if index not in GATES:
             return None
         if index in self._gates:
             return self._gates[index]
-        rng = random.Random(f"{self.seed}:gate:{index}")
-        if index == 2:
-            kind, mols = GATE_ACID, 2
-        elif index == 3:
-            kind, mols = GATE_GRATE, 1
-        elif index == 4:
-            kind, mols = GATE_DOOR, 0
-        else:
-            kind = rng.choice([GATE_ACID, GATE_GRATE, GATE_DOOR])
-            mols = {GATE_ACID: min(2 + (index - 5) // 2, 4), GATE_GRATE: 1 if index < 8 else 1.5, GATE_DOOR: 0}[kind]
-
+        kind, mols = GATES[index]
         if kind == GATE_ACID:
-            # A base disponível depende do bioma onde ela será encontrada (setor anterior).
-            base = {FOREST: "CaCO3", HIGHWAY: "CaCO3", SUBURB: "NaHCO3"}.get(biome_for(index - 1))
-            base = base or rng.choice(["NaOH", "CaCO3"])
+            base = ACID_BASE[biome_for(index - 1)]
             solution = {base: self._per_mol("acid_puddle", base, mols)}
         elif kind == GATE_GRATE:
             solution = {"HCl": self._per_mol("rusted_grate", "HCl", mols)}
+        elif kind == GATE_STEEL:
+            solution = dict(self.chemistry.recipe("carga_termita").reagents)
         else:
             solution = {"macarico": 1}
         plan = GatePlan(kind, mols, solution)
@@ -176,11 +288,10 @@ class SectorGenerator:
 
     def torch_owned_by(self, index: int) -> bool:
         """O jogador já passou por alguma porta térmica até este setor (logo, tem maçarico)."""
-        return any(self.gate_plan(k).kind == GATE_DOOR for k in range(2, index + 1))
+        return any(GATES[k][0] == GATE_DOOR for k in range(2, index + 1))
 
-    # --- Geração com validação ----------------------------------------
     def generate(self, index: int) -> Sector:
-        for attempt in range(30):
+        for attempt in range(40):
             rng = random.Random(f"{self.seed}:sector:{index}:{attempt}")
             try:
                 sector = _SectorBuilder(self, index, rng).build()
@@ -191,20 +302,8 @@ class SectorGenerator:
         raise RuntimeError(f"Não foi possível gerar um setor válido ({index})")
 
 
-class _Retry(Exception):
-    """Tentativa de geração descartada (sem espaço para um desafio)."""
-
-
-def _pickup(items, origin_px, tile, source_id, gives) -> CollectionPoint:
-    source = dict(items.source(source_id))
-    source["gives"] = dict(gives)
-    main = next(iter(gives))
-    pos = ((tile[0] + 0.5) * T + origin_px, (tile[1] + 0.5) * T)
-    return CollectionPoint(pos, source_id, source, items.item_class(main))
-
-
 class _SectorBuilder:
-    """Monta um setor: layout base, portão, desafios, coletas, decoração e zumbis."""
+    """Monta um setor: layout, portões, desafios, construções, itens e zumbis."""
 
     def __init__(self, generator: SectorGenerator, index: int, rng: random.Random):
         self.gen = generator
@@ -219,9 +318,10 @@ class _SectorBuilder:
         self.objects = []
         self.trees = []
         self.zombies = []
-        self.used = set()       # tiles ocupados por objetos/decoração
+        self.used = set()          # tiles ocupados por objetos/construções
         self.free_quadrants = []
-        self.pending_free = []  # reagentes que os desafios secundários exigem (ficam à vista)
+        self.slots = []            # [(tile, tags)] lugares de item nas construções
+        self.pending = []          # [(gives, purpose)] itens à vista a distribuir
 
     # --- utilidades ---------------------------------------------------
     def px(self, col: float, row: float) -> pygame.Vector2:
@@ -230,9 +330,9 @@ class _SectorBuilder:
     def rect(self, col: int, row: int) -> pygame.Rect:
         return pygame.Rect((self.origin_col + col) * T, row * T, T, T)
 
-    def add_pickup(self, tile, item_gives: dict, source_id: str = None) -> None:
-        source_id = source_id or ITEM_SOURCE[next(iter(item_gives))]
-        self.objects.append(_pickup(self.items, self.ox, tile, source_id, item_gives))
+    def add_pickup(self, tile, gives: dict, purpose: str) -> None:
+        source_id = ITEM_SOURCE[next(iter(gives))]
+        self.objects.append(_pickup(self.items, self.ox, tile, source_id, gives, purpose))
         self.used.add(tile)
 
     def take_quadrant(self, min_size: int = 4, avoid_entry: bool = False):
@@ -251,14 +351,17 @@ class _SectorBuilder:
         self._base_layout()
         self._base_floor()
         self._make_quadrants()
-        gate = self._place_gate()
+        gate = self._place_entry_gate()
+        exit_gate = self._place_exit_gate()
         self._place_challenges()
-        self._place_decor()
+        self._place_buildings()
+        self._choose_bonus()
+        self._distribute_pending_items()
         if self.index >= config.ZOMBIES_FROM_SECTOR:
             self._place_roaming_zombies()
         spawn = self.px(8, MAIN_ROW) if self.index == 1 else None
         return Sector(self.index, sector_name(self.index), self.biome, self.origin_col, self.tiles, self.floor,
-                      self.objects, self.trees, self.zombies, spawn, gate)
+                      self.objects, self.trees, self.zombies, spawn, gate, exit_gate)
 
     def _base_layout(self) -> None:
         tiles = [[WALL] * COLS for _ in range(ROWS)]
@@ -281,8 +384,10 @@ class _SectorBuilder:
         self.tiles = tiles
 
     def _base_floor(self) -> None:
-        base = {FOREST: "grass", HIGHWAY: "grass", SUBURB: "concrete", INDUSTRIAL: "concrete"}[self.biome]
-        path = {FOREST: "dirt", HIGHWAY: "concrete", SUBURB: "concrete", INDUSTRIAL: "concrete"}[self.biome]
+        base, path = {
+            FOREST: ("grass", "dirt"), HIGHWAY: ("grass", "dirt"), SUBURB: ("concrete", "concrete"),
+            RUINS: ("concrete", "dirt"), INDUSTRIAL: ("concrete", "concrete"), CHEMICAL: ("concrete", "metal"),
+        }[self.biome]
         floor = [[base] * COLS for _ in range(ROWS)]
         for ci in range(3):
             for cj in range(2):
@@ -290,7 +395,7 @@ class _SectorBuilder:
                 for c in range(c0, c1 + 1):
                     floor[center_row][c] = path
                 for r in range(r0, r1 + 1):
-                    floor[r][center_col] = "dirt" if self.biome in (FOREST, HIGHWAY) else path
+                    floor[r][center_col] = path
         if self.biome == HIGHWAY:  # a rodovia: asfalto largo atravessando o setor
             for r in (5, 6, 7):
                 for c in range(COLS):
@@ -312,35 +417,43 @@ class _SectorBuilder:
         self.rng.shuffle(quads)
         self.free_quadrants = quads
 
-    # --- gargalo na entrada -------------------------------------------
-    def _place_gate(self):
+    # --- gargalos -----------------------------------------------------
+    def _gate_object(self, plan: GatePlan, col: int):
+        if plan.kind == GATE_ACID:
+            return AcidPuddle(pygame.Vector2(self.ox + (col + 0.0) * T, (MAIN_ROW + 0.5) * T), 80, plan.mols)
+        if plan.kind == GATE_GRATE:
+            return RustedGrate(self.rect(col, MAIN_ROW), plan.mols)
+        if plan.kind == GATE_STEEL:
+            return SteelGate(self.rect(col, MAIN_ROW), plan.mols)
+        return LockedDoor(self.rect(col, MAIN_ROW))
+
+    def _place_entry_gate(self):
         plan = self.gen.gate_plan(self.index)
         if plan is None:
             return None
-        if plan.kind == GATE_ACID:
-            gate = AcidPuddle(pygame.Vector2(self.ox + 3.0 * T, (MAIN_ROW + 0.5) * T), 80, plan.mols)
-        elif plan.kind == GATE_GRATE:
-            gate = RustedGrate(self.rect(3, MAIN_ROW), plan.mols)
-        else:
-            gate = LockedDoor(self.rect(3, MAIN_ROW))
+        gate = self._gate_object(plan, 3)
+        self.objects.append(gate)
+        return gate
+
+    def _place_exit_gate(self):
+        """Último setor: o portão de saída da zona fica na própria parede leste."""
+        if self.index != MAX_SECTORS:
+            return None
+        gate = self._gate_object(self.gen.gate_plan(MAX_SECTORS + 1), COLS - 1)
         self.objects.append(gate)
         return gate
 
     # --- desafios secundários (recompensa = reagentes do próximo gargalo)
     def _reward_slots(self) -> list:
         plan = self.gen.gate_plan(self.index + 1)
-        slots = []
         if plan.kind == GATE_DOOR:
-            slots.append({"macarico": 1})
-            slots.append({"H2O": 2})
-        else:
-            item, qty = next(iter(plan.solution.items()))
-            total = qty + (2 if plan.kind == GATE_GRATE else 1)  # folga para um erro
-            first = math.ceil(total / 2)
-            slots += [{item: first}, {item: total - first}]
-        if self.index >= 2:  # bônus: kit de cura (os ingredientes estão espalhados pelo setor)
-            slots.append({"C2H5OH": 1, "H2O2": 1})
-        return slots
+            return [{"macarico": 1}, {"H2O": 1}]   # a água só é necessária se a fechadura travar
+        if plan.kind == GATE_STEEL:
+            return [dict(r) for r in THERMITE_REWARDS]
+        item, qty = next(iter(plan.solution.items()))
+        total = qty + 1  # folga para um erro
+        first = math.ceil(total / 2)
+        return [{item: first}, {item: total - first}]
 
     def _challenge_options(self):
         """(categorias com pesos, tipos químicos permitidos) para este setor.
@@ -356,6 +469,8 @@ class _SectorBuilder:
             chemical.append("closet_door")
         if "NaOH" not in next_items:
             chemical.append("gas")
+        if self.index >= 2:
+            chemical.append("closet_electric")
         options = {"traps": config.CHALLENGE_WEIGHTS["traps"]}
         if chemical:
             options["chemical"] = config.CHALLENGE_WEIGHTS["chemical"]
@@ -368,6 +483,10 @@ class _SectorBuilder:
         for reward in self._reward_slots():
             category = self.rng.choices(list(options), weights=list(options.values()))[0]
             kind = self.rng.choice(chemical) if category == "chemical" else category
+            if kind == "gas" and "gas" in chemical:
+                chemical.remove("gas")            # no máximo uma nuvem-desafio por setor
+                if not chemical:
+                    options.pop("chemical")
             if kind.startswith("closet"):
                 quad = self.take_quadrant(min_size=5)
                 if quad is None:
@@ -377,17 +496,42 @@ class _SectorBuilder:
             if quad is None:
                 raise _Retry()
             getattr(self, f"_challenge_{kind}")(quad, reward)
-        self._place_free_pickups()
+        self._choose_kit()
+
+    def _choose_kit(self) -> None:
+        """No máximo um kit de síntese completo por setor (a partir do Setor 2), às vezes nenhum."""
+        if self.index < 2:
+            return
+        roll = self.rng.random()
+        if self.gen.torch_owned_by(self.index) and roll < ARMOR_KIT_CHANCE:
+            kit = ARMOR_KIT
+        elif roll < ARMOR_KIT_CHANCE + HEAL_KIT_CHANCE:
+            kit = HEAL_KIT
+        else:
+            return
+        for item, qty in kit.items():
+            self.pending.append(({item: qty}, "kit"))
+
+    def _choose_bonus(self) -> None:
+        """Extras dos minigames (sorteados à parte, depois de todo o resto)."""
+        if self.index >= config.ZOMBIES_FROM_SECTOR and self.rng.random() < CO2_KIT_CHANCE:
+            for item, qty in CO2_KIT.items():
+                self.pending.append(({item: qty}, "kit"))
+        self.wants_shelf = self.gen.torch_owned_by(self.index) and self.rng.random() < SHELF_CHANCE
 
     def _challenge_closet_grate(self, quad, reward) -> None:
         entrance = self._closet(quad, reward)
         self.objects.append(RustedGrate(self.rect(*entrance), 0.5))   # 0,5 mol de Fe2O3 = 3 HCl
-        self.pending_free.append({"HCl": 4})   # 3 + 1 de folga
+        self.pending.append(({"HCl": 4}, "desafio"))                  # 3 + 1 de folga
 
     def _challenge_closet_door(self, quad, reward) -> None:
         entrance = self._closet(quad, reward)
-        self.objects.append(LockedDoor(self.rect(*entrance)))
-        self.pending_free.append({"H2O": 2})
+        self.objects.append(LockedDoor(self.rect(*entrance)))   # o maçarico já está com o jogador
+
+    def _challenge_closet_electric(self, quad, reward) -> None:
+        entrance = self._closet(quad, reward)
+        self.objects.append(ElectricDoor(self.rect(*entrance)))   # placas no local; eletrólito à vista
+        self.pending.append((dict(ELECTRIC_CLOSET_ELECTROLYTE), "desafio"))
 
     def _closet(self, quad, reward):
         """Quartinho 5x5 (interior 3x3) com a entrada virada para a cruz da célula."""
@@ -401,8 +545,13 @@ class _SectorBuilder:
         mid_col, mid_row = cols[2], rows[2]
         entrance = (mid_col, rows[-1] if quad.above else rows[0])
         self.tiles[entrance[1]][entrance[0]] = FLOOR
+        prop = CLOSET_PROP.get(self.biome)
+        if prop:  # prateleiras/tambores nos cantos do fundo
+            back = rows[1] if quad.above else rows[3]
+            for c in (cols[1], cols[3]):
+                self.tiles[back][c] = prop
         for offset, (item, qty) in zip((0, -1, 1), reward.items()):
-            self.add_pickup((mid_col + offset, mid_row), {item: qty})
+            self.add_pickup((mid_col + offset, mid_row), {item: qty}, "gargalo")
         return entrance
 
     def _challenge_traps(self, quad, reward) -> None:
@@ -424,7 +573,7 @@ class _SectorBuilder:
             self.used.add(tile)
         self.objects.append(ToxicCloud(self.px(*center), 60))
         self._reward_pile(center, reward)
-        self.pending_free += [{"carvao_ativado": 2}, {"NaOH": 2}]
+        self.pending += [({"carvao_ativado": 1}, "desafio"), ({"NaOH": 1}, "desafio")]
 
     def _challenge_zombie(self, quad, reward) -> None:
         """Recompensa vigiada por um zumbi que circula o quadrante."""
@@ -437,98 +586,94 @@ class _SectorBuilder:
 
     def _reward_pile(self, center, reward) -> None:
         for offset, (item, qty) in zip((0, 1, -1), reward.items()):
-            self.add_pickup((center[0] + offset, center[1]), {item: qty})
+            self.add_pickup((center[0] + offset, center[1]), {item: qty}, "gargalo")
 
-    def _place_free_pickups(self) -> None:
-        """Reagentes dos desafios secundários + itens comuns, espalhados à vista."""
-        free = list(self.pending_free)
-        free.append({"extrato_vegetal": 1})
-        if self.rng.random() < 0.5:
-            free.append({"H2O": 2})
-        if self.gen.torch_owned_by(self.index) and self.rng.random() < 0.5:
-            free += [{"sucata": 1}, {"H2SO4": 3}]   # material para mais armadura
-        for gives in free:
-            quad = self.free_quadrants[self.rng.randrange(len(self.free_quadrants))]
-            tile = self.random_free_tile(quad)
-            if tile is not None:
-                self.add_pickup(tile, gives)
+    # --- construções do bioma -----------------------------------------
+    def _place_buildings(self) -> None:
+        """Cada quadrante livre recebe uma construção característica do bioma."""
+        if self.biome in (INDUSTRIAL, CHEMICAL):
+            # Vazamentos: tambores furados em volta de uma nuvem tóxica (perigo sem recompensa).
+            for _ in range(1 if self.biome == INDUSTRIAL else 2):
+                quad = self.take_quadrant(avoid_entry=True)
+                if quad is None:
+                    break
+                self._stamp(quad, ("vazamento", (), "concrete", ["b..b", "....", "....", "b..b"]))
+                self.objects.append(ToxicCloud(self.px(*quad.center_tile), 44))
+        for quad in list(self.free_quadrants):
+            options = [p for p in PREFABS[self.biome] if len(p[3]) <= quad.h and len(p[3][0]) <= quad.w]
+            if options:
+                self._stamp(quad, self.rng.choice(options))
+        self._place_biome_hazards()
 
-    # --- decoração por bioma ------------------------------------------
-    def _place_decor(self) -> None:
-        for quad in self.free_quadrants:
-            decorate = {FOREST: self._decor_forest, HIGHWAY: self._decor_highway,
-                        SUBURB: self._decor_suburb, INDUSTRIAL: self._decor_industrial}[self.biome]
-            decorate(quad)
+    def _stamp(self, quad: Quadrant, prefab) -> None:
+        _, tags, floor_material, rows = prefab
+        rows = list(rows) if quad.above else list(reversed(rows))   # frente sempre virada para a cruz
+        if not quad.left:
+            rows = [row[::-1] for row in rows]                          # espelha à direita
+        height, width = len(rows), len(rows[0])
+        top = quad.r1 - height + 1 if quad.above else quad.r0
+        left = quad.c1 - width + 1 if quad.left else quad.c0
+        for dr, row in enumerate(rows):
+            for dc, char in enumerate(row):
+                if char == " ":
+                    continue
+                c, r = left + dc, top + dr
+                if (c, r) in self.used:
+                    continue
+                self.used.add((c, r))
+                if floor_material:
+                    self.floor[r][c] = floor_material
+                self.tiles[r][c] = PREFAB_TILES.get(char, FLOOR)
+                if char == "*":
+                    self.slots.append(((c, r), tags))
+                elif char == "T":
+                    jitter = pygame.Vector2(self.rng.uniform(-5, 5), self.rng.uniform(-5, 5))
+                    self.trees.append((self.px(c, r) + jitter, self.rng.randint(15, 21)))
 
-    def _add_tree(self, quad, count) -> None:
-        for _ in range(count):
-            tile = self.random_free_tile(quad)
-            if tile is None:
-                return
-            jitter = pygame.Vector2(self.rng.uniform(-6, 6), self.rng.uniform(-6, 6))
-            self.trees.append((self.px(*tile) + jitter, self.rng.randint(14, 21)))
-            self.used.add(tile)
+    def _place_biome_hazards(self) -> None:
+        """Armadilhas escondidas no mato dos biomas com vegetação (perigo sem recompensa)."""
+        if self.biome in (FOREST, HIGHWAY, SUBURB):
+            for _ in range(self.rng.randint(1, 3)):
+                quad = self.rng.choice(self.free_quadrants) if self.free_quadrants else None
+                tile = self.random_free_tile(quad) if quad else None
+                if tile and self.floor[tile[1]][tile[0]] == "grass":
+                    self.objects.append(BearTrap(self.px(*tile)))
+                    self.used.add(tile)
 
-    def _add_hidden_traps(self, quad, count) -> None:
-        for _ in range(count):
-            tile = self.random_free_tile(quad)
-            if tile is not None and self.floor[tile[1]][tile[0]] == "grass":
-                self.objects.append(BearTrap(self.px(*tile)))
-                self.used.add(tile)
+    def _distribute_pending_items(self) -> None:
+        """Coloca cada item à vista na construção que combina com ele (contexto)."""
+        free_slots = list(self.slots)
+        self.rng.shuffle(free_slots)
+        gas_zones = [o for o in self.objects if isinstance(o, ToxicCloud)]
+        for gives, purpose in self.pending:
+            item = next(iter(gives))
+            wanted = ITEM_CONTEXT.get(item, ())
+            slot = next((s for s in free_slots if set(s[1]) & set(wanted)), None)
+            slot = slot or (free_slots[0] if free_slots else None)
+            if slot is not None:
+                free_slots.remove(slot)
+                tile = slot[0]
+            else:
+                tile = self._any_open_tile()
+            if any(cloud.contains(self.px(*tile)) for cloud in gas_zones):
+                tile = self._any_open_tile()          # item necessário nunca dentro de um vazamento
+            self.add_pickup(tile, gives, purpose)
+        if getattr(self, "wants_shelf", False):
+            slot = next((sl for sl in free_slots if set(sl[1]) & set(SHELF_TAGS)), None)
+            if slot is not None:
+                free_slots.remove(slot)
+                self.objects.append(UnlabeledShelf(self.px(*slot[0])))
+        for tile, _ in free_slots:                    # lugares de item que sobraram viram chão
+            self.used.discard(tile)
 
-    def _decor_forest(self, quad) -> None:
-        self._add_tree(quad, self.rng.randint(1, 3))
-        if self.rng.random() < 0.35:  # tronco caído (entulho baixo)
+    def _any_open_tile(self):
+        for quad in self.rng.sample(self.free_quadrants, len(self.free_quadrants)) if self.free_quadrants else []:
             tile = self.random_free_tile(quad)
             if tile:
-                self.tiles[tile[1]][tile[0]] = LOW_OBSTACLE
-                self.used.add(tile)
-        if self.rng.random() < 0.3:
-            self._add_hidden_traps(quad, 1)
-
-    def _decor_highway(self, quad) -> None:
-        road_row = quad.r1 if quad.above else quad.r0
-        if quad.cell[1] == 0 and road_row in (5, 7) and self.rng.random() < 0.7:
-            start = self.rng.randint(quad.c0, quad.c1 - 1)
-            for c in (start, start + 1):  # carcaça de carro (2 tiles)
-                if (c, road_row) not in self.used:
-                    self.tiles[road_row][c] = CAR
-                    self.used.add((c, road_row))
-        else:
-            self._add_tree(quad, self.rng.randint(0, 2))
-        if self.rng.random() < 0.3:
-            self._add_hidden_traps(quad, 1)
-
-    def _decor_suburb(self, quad) -> None:
-        if self.rng.random() < 0.4:
-            for c, r in quad.tiles():
-                self.floor[r][c] = "grass"  # quintal
-            self._add_tree(quad, 1)
-        elif quad.w >= 4 and quad.h >= 4 and self.rng.random() < 0.6:
-            # Ruína de casa: bloco 2x2 de paredes com folga em volta.
-            c, r = quad.c0 + 1, quad.r0 + 1
-            for dc in range(2):
-                for dr in range(2):
-                    if (c + dc, r + dr) not in self.used:
-                        self.tiles[r + dr][c + dc] = WALL
-                        self.used.add((c + dc, r + dr))
-
-    def _decor_industrial(self, quad) -> None:
-        roll = self.rng.random()
-        if roll < 0.45:
-            for c, r in quad.tiles():
-                self.floor[r][c] = "metal"   # chapas: barulhentas
-        if roll > 0.7:
-            tile = quad.center_tile        # vazamento de gás perigoso (sem recompensa)
-            if not any(t in self.used for t in quad.tiles()):  # nunca em cima de um item
-                self.objects.append(ToxicCloud(self.px(*tile), 45))
-                for t in quad.tiles():
-                    self.used.add(t)
-                return
-        tile = self.random_free_tile(quad)
-        if tile:  # pilar
-            self.tiles[tile[1]][tile[0]] = WALL
-            self.used.add(tile)
+                return tile
+        # Sem quadrante livre: um ponto da cruz (sempre transitável) fora da entrada.
+        c0, r0, c1, r1, cc, cr = cell_bounds(self.rng.randrange(1, 3), self.rng.randrange(2))
+        return (cc, r0 + 1)
 
     # --- zumbis -------------------------------------------------------
     def _place_roaming_zombies(self) -> None:
@@ -545,7 +690,7 @@ class _SectorBuilder:
 # Validação: nada pode ficar inalcançável
 # ----------------------------------------------------------------------
 def validate_sector(sector: Sector) -> bool:
-    """BFS a pé (entulho conta como pulável; obstáculos químicos como solucionáveis)."""
+    """BFS a pé (obstáculos baixos são puláveis; barreiras químicas, solucionáveis)."""
     blocked = set()
     for center, radius in sector.trees:
         blocked.add((int(center.x // T) - sector.origin_col, int(center.y // T)))
@@ -569,7 +714,7 @@ def validate_sector(sector: Sector) -> bool:
 
     targets = [(COLS - 1, MAIN_ROW)]
     for obj in sector.interactables:
-        if isinstance(obj, (CollectionPoint, RustedGrate, LockedDoor)):
+        if isinstance(obj, (CollectionPoint, RustedGrate, LockedDoor, SteelGate, ElectricDoor, UnlabeledShelf)):
             targets.append((int(obj.pos.x // T) - sector.origin_col, int(obj.pos.y // T)))
     for zombie in sector.zombies:
         targets += [(int(p.x // T) - sector.origin_col, int(p.y // T)) for p in zombie.route]
@@ -577,7 +722,7 @@ def validate_sector(sector: Sector) -> bool:
 
 
 # ----------------------------------------------------------------------
-# Mundo de setores contínuos
+# Mundo dos setores
 # ----------------------------------------------------------------------
 class SectorWorld(GridWorld):
     """Mantém os setores gerados e simula só os vizinhos do jogador (N-1, N, N+1)."""
@@ -594,7 +739,7 @@ class SectorWorld(GridWorld):
         self._refresh_active()
 
     def _ensure(self, index: int) -> None:
-        if index >= 1 and index not in self.sectors:
+        if 1 <= index <= MAX_SECTORS and index not in self.sectors:
             self.sectors[index] = self.generator.generate(index)
 
     def _active_indices(self):
@@ -640,6 +785,14 @@ class SectorWorld(GridWorld):
             return index
         return None
 
+    def reached_exit(self, pos) -> bool:
+        """Atravessou o portão final do último setor (vitória)."""
+        last = self.sectors.get(MAX_SECTORS)
+        if last is None or last.exit_gate is None or last.exit_gate.blocking_rect is not None:
+            return False
+        col, row = int(pos[0] // T), int(pos[1] // T)
+        return col >= MAX_SECTORS * COLS - 1 and row == MAIN_ROW
+
     # --- interface do GridWorld ---------------------------------------
     @property
     def width(self):
@@ -654,7 +807,7 @@ class SectorWorld(GridWorld):
         return pygame.Rect(0, 0, self.width, self.height)
 
     def sector_index_at(self, pos) -> int:
-        return max(1, int(pos[0] // (COLS * T)) + 1)
+        return max(1, min(MAX_SECTORS, int(pos[0] // (COLS * T)) + 1))
 
     def sector_name(self, index: int) -> str:
         return sector_name(index)

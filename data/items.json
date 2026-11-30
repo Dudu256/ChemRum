@@ -60,6 +60,33 @@
       "class": "material",
       "description": "Chapas de aço cobertas de ferrugem."
     },
+    "Al": {
+      "name": "Pó de alumínio",
+      "formula": "Al",
+      "class": "material",
+      "description": "Latas de alumínio limadas até virar pó: metal muito reativo."
+    },
+    "Fe2O3": {
+      "name": "Óxido de ferro III",
+      "formula": "Fe2O3",
+      "class": "material",
+      "description": "Ferrugem raspada de tambores velhos, em pó.",
+      "keep_on_wrong": true
+    },
+    "sinalizador": {
+      "name": "Sinalizador de estrada",
+      "formula": "Sinalizador",
+      "class": "oxidante",
+      "description": "Queima a ~1600 °C (nitrato de estrôncio): serve de ignitor.",
+      "keep_on_wrong": true
+    },
+    "termita": {
+      "name": "Carga de termita",
+      "formula": "Termita",
+      "class": "material",
+      "description": "Fe2O3 + Al com ignitor: funde aço.",
+      "keep_on_wrong": true
+    },
     "H2O": {
       "name": "Água",
       "formula": "H2O",
@@ -72,59 +99,149 @@
       "class": "utensilio",
       "tool": true,
       "description": "Fonte de calor a butano. Utensílio: não é consumido."
+    },
+    "vinagre": {
+      "name": "Vinagre",
+      "formula": "CH3COOH",
+      "class": "acido",
+      "description": "Ácido acético 4% de cozinha: ácido fraco, seguro de manusear."
+    },
+    "garrafa_co2": {
+      "name": "Garrafa de CO2",
+      "formula": "Garrafa CO2",
+      "class": "material",
+      "throwable": true,
+      "description": "Vinagre + bicarbonato embrulhado em papel. Segure G para agitar, solte para arremessar: estoura e distrai zumbis."
+    },
+    "nitrato_estroncio": {
+      "name": "Nitrato de estrôncio",
+      "formula": "Sr(NO3)2",
+      "class": "oxidante",
+      "keep_on_wrong": true,
+      "description": "Sal identificado pelo teste de chama (vermelho-carmim). É o que dá a cor dos sinalizadores de estrada."
+    },
+    "sulfato_cobre": {
+      "name": "Sulfato de cobre",
+      "formula": "CuSO4",
+      "class": "neutro",
+      "keep_on_wrong": true,
+      "description": "Cristais azuis (chama verde). Eletrólito da pilha de Daniell: a tensão não cai sob carga."
+    },
+    "salitre": {
+      "name": "Salitre",
+      "formula": "KNO3",
+      "class": "oxidante",
+      "keep_on_wrong": true,
+      "description": "Nitrato de potássio (chama lilás). Oxidante: queima carvão devagar soltando fumaça branca."
+    },
+    "bomba_fumaca": {
+      "name": "Bomba de fumaça",
+      "formula": "Bomba de fumaça",
+      "class": "material",
+      "throwable": true,
+      "description": "Aperte F para acender e largar aos pés: a fumaça branca esconde você dos zumbis por alguns segundos."
     }
   },
-
   "sources": {
     "escombros": {
       "name": "Escombros de concreto",
       "context": "ruinas",
-      "gives": {"CaCO3": 2}
+      "gives": {
+        "CaCO3": 2
+      }
     },
     "bancada_farmacia": {
       "name": "Bancada de farmácia",
       "context": "farmacia",
-      "gives": {"C2H5OH": 1, "H2O2": 1, "NaHCO3": 4}
+      "gives": {
+        "C2H5OH": 1,
+        "H2O2": 1,
+        "NaHCO3": 4
+      }
     },
     "produtos_limpeza": {
       "name": "Produtos de limpeza",
       "context": "farmacia",
-      "gives": {"HCl": 3}
+      "gives": {
+        "HCl": 3
+      }
     },
     "bateria": {
       "name": "Bateria automotiva",
       "context": "carro",
-      "gives": {"H2SO4": 3}
+      "gives": {
+        "H2SO4": 3
+      }
     },
     "babosa": {
       "name": "Babosa",
       "context": "floresta",
-      "gives": {"extrato_vegetal": 1}
+      "gives": {
+        "extrato_vegetal": 1
+      }
     },
     "sucata_metalica": {
       "name": "Sucata metálica",
       "context": "industrial",
-      "gives": {"sucata": 1}
+      "gives": {
+        "sucata": 1
+      }
     },
     "fogueira_apagada": {
       "name": "Fogueira apagada",
       "context": "floresta",
-      "gives": {"carvao_ativado": 2}
+      "gives": {
+        "carvao_ativado": 2
+      }
     },
     "desentupidor": {
       "name": "Desentupidor de pia",
       "context": "ruinas",
-      "gives": {"NaOH": 2}
+      "gives": {
+        "NaOH": 2
+      }
+    },
+    "latas_aluminio": {
+      "name": "Latas de alumínio",
+      "context": "industrial",
+      "gives": {
+        "Al": 2
+      }
+    },
+    "tambor_ferrugem": {
+      "name": "Tambor enferrujado",
+      "context": "industrial",
+      "gives": {
+        "Fe2O3": 1
+      }
+    },
+    "kit_sinalizacao": {
+      "name": "Kit de sinalização do carro",
+      "context": "carro",
+      "gives": {
+        "sinalizador": 1
+      }
     },
     "galao_agua": {
       "name": "Galão de água",
       "context": "ruinas",
-      "gives": {"H2O": 2}
+      "gives": {
+        "H2O": 2
+      }
     },
     "caixa_ferramentas": {
       "name": "Caixa de ferramentas",
       "context": "industrial",
-      "gives": {"macarico": 1}
+      "gives": {
+        "macarico": 1
+      }
+    },
+    "armario_cozinha": {
+      "name": "Armário de cozinha",
+      "context": "casa",
+      "gives": {
+        "vinagre": 2
+      }
     }
   }
 }

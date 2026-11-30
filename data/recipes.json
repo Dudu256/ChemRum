@@ -1,12 +1,12 @@
 {
   "_formato": {
     "targets": "ficha de análise de cada obstáculo: propriedades, equação com lacuna ([?]) e o que acontece com cada reagente ERRADO",
-    "targets.wrong": "item -> {message, equation?, damage? (químico), sound? (px)}; o reagente errado gasta 1 dose",
+    "targets.wrong": "item -> {message, equation?, damage? (químico), sound? (px)}; o reagente errado gasta 1 dose (itens com \"keep_on_wrong\" em items.json nunca são gastos por engano)",
     "recipes.type": "application = aplicada num obstáculo (reagents por mol do alvo) | synthesis = feita na bancada (quantidades fixas)",
     "recipes.goal/hint": "texto mostrado no caderno enquanto a síntese ainda não foi descoberta",
-    "mixtures": "misturas da bancada que reagem de verdade mas não produzem nada útil (gastam 1 dose de cada)"
+    "mixtures": "misturas da bancada que reagem de verdade mas não produzem nada útil (gastam 1 dose de cada; \"keep\": true = reação fraca que só ensina e não gasta nada)",
+    "recipes.effect": "synthesis: heal (corações), armor (placas), gas_filter (s) e/ou item ({id: qtd} produzido)"
   },
-
   "targets": {
     "acid_puddle": {
       "name": "Poça de ácido sulfúrico",
@@ -49,7 +49,6 @@
         }
       }
     },
-
     "rusted_grate": {
       "name": "Grade de ferro oxidada",
       "formula": "Fe2O3",
@@ -85,7 +84,6 @@
         }
       }
     },
-
     "toxic_cloud": {
       "name": "Nuvem de cloro",
       "formula": "Cl2",
@@ -97,9 +95,37 @@
       ],
       "puzzle": "Cl2 + 2[?] → NaCl + NaClO + H2O",
       "advice": "Uma nuvem aberta não pode ser neutralizada. Monte um filtro na bancada (Tab)."
+    },
+    "steel_gate": {
+      "name": "Portão de aço reforçado",
+      "formula": "Fe (aço)",
+      "unit": "portão",
+      "properties": [
+        "Aço espesso e pintado: quase sem ferrugem para atacar",
+        "Fechadura soldada: não há o que destrancar",
+        "Só metal derretido (~2500 °C) atravessa a chapa"
+      ],
+      "puzzle": "Fe2O3 + 2[?] → 2Fe + Al2O3",
+      "default_wrong": "{name} não faz nem um arranhão no aço reforçado.",
+      "wrong": {
+        "HCl": {
+          "message": "Ácido diluído mal ataca aço reforçado: levaria dias. Desperdício."
+        },
+        "H2SO4": {
+          "message": "Ácido diluído mal ataca aço reforçado: levaria dias. Desperdício."
+        },
+        "Fe2O3": {
+          "message": "Só o óxido não reage: falta um metal mais reativo para roubar o oxigênio dele."
+        },
+        "Al": {
+          "message": "O pó de alumínio sozinho não faz nada: falta o óxido para reagir... e a ignição."
+        },
+        "sinalizador": {
+          "message": "O sinalizador queima a 1600 °C, mas sozinho só chamusca a pintura do aço."
+        }
+      }
     }
   },
-
   "recipes": [
     {
       "id": "neutralizacao_calcario",
@@ -108,7 +134,9 @@
       "target": "acid_puddle",
       "equation": "H2SO4 + CaCO3 → CaSO4 + H2O + CO2↑",
       "principle": "Neutralização ácido-base com liberação de CO2 (efervescência). Proporção 1:1.",
-      "reagents": {"CaCO3": 1},
+      "reagents": {
+        "CaCO3": 1
+      },
       "sound_radius": 300
     },
     {
@@ -118,7 +146,9 @@
       "target": "acid_puddle",
       "equation": "H2SO4 + 2NaHCO3 → Na2SO4 + 2H2O + 2CO2↑",
       "principle": "Proporção 1:2 — cada mol de ácido consome dois de bicarbonato.",
-      "reagents": {"NaHCO3": 2},
+      "reagents": {
+        "NaHCO3": 2
+      },
       "sound_radius": 300
     },
     {
@@ -128,7 +158,9 @@
       "target": "acid_puddle",
       "equation": "H2SO4 + 2NaOH → Na2SO4 + 2H2O",
       "principle": "Base forte: neutraliza sem gás, mas libera muito calor. Proporção 1:2.",
-      "reagents": {"NaOH": 2},
+      "reagents": {
+        "NaOH": 2
+      },
       "sound_radius": 200
     },
     {
@@ -138,8 +170,23 @@
       "target": "rusted_grate",
       "equation": "Fe2O3 + 6HCl → 2FeCl3 + 3H2O",
       "principle": "O ácido dissolve o óxido que sustenta a grade corroída. Proporção 1:6.",
-      "reagents": {"HCl": 6},
+      "reagents": {
+        "HCl": 6
+      },
       "sound_radius": 140
+    },
+    {
+      "id": "fusao_termita",
+      "name": "Fusão por termita",
+      "type": "application",
+      "target": "steel_gate",
+      "equation": "Fe2O3 + 2Al → 2Fe + Al2O3  (ΔH ≈ −852 kJ/mol)",
+      "principle": "O alumínio rouba o oxigênio do óxido de ferro: o ferro sai líquido a ~2500 °C e funde a tranca.",
+      "reagents": {
+        "termita": 1
+      },
+      "sound_radius": 620,
+      "sound_source": "termita"
     },
     {
       "id": "antisseptico",
@@ -149,8 +196,14 @@
       "principle": "Antissepsia e estabilização tópica. Restaura 1 coração.",
       "goal": "Cura: restaura 1 coração",
       "hint": "Pista: algo que desinfeta, algo que oxida germes e algo que cicatriza.",
-      "reagents": {"C2H5OH": 1, "H2O2": 1, "extrato_vegetal": 1},
-      "effect": {"heal": 1},
+      "reagents": {
+        "C2H5OH": 1,
+        "H2O2": 1,
+        "extrato_vegetal": 1
+      },
+      "effect": {
+        "heal": 1
+      },
       "sound_radius": 60
     },
     {
@@ -161,9 +214,17 @@
       "principle": "Decapagem ácida a quente + conformação da chapa. +1 placa de armadura.",
       "goal": "Armadura: +1 placa",
       "hint": "Pista: aço enferrujado, um ácido que dissolva o óxido... e calor.",
-      "reagents": {"sucata": 1, "H2SO4": 3},
-      "tools": ["macarico"],
-      "effect": {"armor": 1},
+      "reagents": {
+        "sucata": 1,
+        "H2SO4": 3
+      },
+      "tools": [
+        "macarico"
+      ],
+      "minigame": "decapagem",
+      "effect": {
+        "armor": 1
+      },
       "sound_radius": 160
     },
     {
@@ -174,70 +235,224 @@
       "principle": "Adsorção física no carvão + neutralização do gás ácido pelo NaOH. Protege por 25 s.",
       "goal": "Proteção: atravessar nuvens tóxicas",
       "hint": "Pista: um material poroso que adsorve gases + uma base forte.",
-      "reagents": {"carvao_ativado": 1, "NaOH": 1},
-      "effect": {"gas_filter": 25},
+      "reagents": {
+        "carvao_ativado": 1,
+        "NaOH": 1
+      },
+      "effect": {
+        "gas_filter": 25
+      },
+      "sound_radius": 40
+    },
+    {
+      "id": "carga_termita",
+      "name": "Carga de termita",
+      "type": "synthesis",
+      "equation": "Fe2O3 + 2Al + ignitor → carga de termita",
+      "principle": "Proporção 1:2 de óxido de ferro e alumínio em pó; o sinalizador fornece a ignição.",
+      "goal": "Ferramenta: fundir portões de aço",
+      "hint": "Pista: um óxido metálico, um metal mais reativo em pó e algo que acenda acima de 1500 °C.",
+      "reagents": {
+        "Fe2O3": 1,
+        "Al": 2,
+        "sinalizador": 1
+      },
+      "effect": {
+        "item": {
+          "termita": 1
+        }
+      },
+      "sound_radius": 50
+    },
+    {
+      "id": "garrafa_co2",
+      "name": "Garrafa de CO2",
+      "type": "synthesis",
+      "equation": "NaHCO3 + CH3COOH → CH3COONa + H2O + CO2↑",
+      "principle": "Ácido + carbonato liberam CO2. Com o bicarbonato embrulhado em papel, só reage quando a garrafa é agitada: a pressão sobe até estourar.",
+      "goal": "Distração: estouro que atrai zumbis",
+      "hint": "Pista: algo da cozinha que efervesce com o pó da farmácia... numa garrafa fechada.",
+      "reagents": {
+        "NaHCO3": 1,
+        "vinagre": 1
+      },
+      "effect": {
+        "item": {
+          "garrafa_co2": 1
+        }
+      },
+      "sound_radius": 40
+    },
+    {
+      "id": "sinalizador_improvisado",
+      "name": "Sinalizador improvisado",
+      "type": "synthesis",
+      "equation": "3Sr(NO3)2 + 10Al → 3SrO + 5Al2O3 + 3N2",
+      "principle": "Oxidante (nitrato de estrôncio) + combustível metálico (Al em pó): queima a mais de 1500 °C com luz vermelha. Serve de ignitor para a termita.",
+      "goal": "Ignitor: um sinalizador vermelho",
+      "hint": "Pista: o sal que deixa a chama vermelha + um metal em pó que queima muito quente.",
+      "reagents": {
+        "nitrato_estroncio": 1,
+        "Al": 1
+      },
+      "effect": {
+        "item": {
+          "sinalizador": 1
+        }
+      },
+      "sound_radius": 40
+    },
+    {
+      "id": "bomba_fumaca",
+      "name": "Bomba de fumaça",
+      "type": "synthesis",
+      "equation": "4KNO3 + 5C → 2K2CO3 + 3CO2 + 2N2",
+      "principle": "O salitre oxida o carvão devagar; as partículas de K2CO3 formam uma fumaça branca densa que bloqueia a visão.",
+      "goal": "Fuga: fumaça que esconde dos zumbis",
+      "hint": "Pista: o sal da chama lilás é um oxidante... e precisa de algo que queime.",
+      "reagents": {
+        "salitre": 1,
+        "carvao_ativado": 1
+      },
+      "effect": {
+        "item": {
+          "bomba_fumaca": 1
+        }
+      },
       "sound_radius": 40
     }
   ],
-
   "mixtures": [
     {
-      "reagents": ["HCl", "NaHCO3"],
+      "reagents": [
+        "HCl",
+        "NaHCO3"
+      ],
       "message": "Efervescência! Ácido e base se neutralizaram de verdade... e você desperdiçou os dois.",
       "equation": "HCl + NaHCO3 → NaCl + H2O + CO2↑",
       "sound": 120
     },
     {
-      "reagents": ["HCl", "CaCO3"],
+      "reagents": [
+        "HCl",
+        "CaCO3"
+      ],
       "message": "Efervescência! Ácido e carbonato se neutralizaram... e você desperdiçou os dois.",
       "equation": "2HCl + CaCO3 → CaCl2 + H2O + CO2↑",
       "sound": 120
     },
     {
-      "reagents": ["H2SO4", "NaHCO3"],
+      "reagents": [
+        "H2SO4",
+        "NaHCO3"
+      ],
       "message": "Efervescência! O ácido da bateria foi neutralizado no béquer — reagentes desperdiçados.",
       "equation": "H2SO4 + 2NaHCO3 → Na2SO4 + 2H2O + 2CO2↑",
       "sound": 120
     },
     {
-      "reagents": ["H2SO4", "CaCO3"],
+      "reagents": [
+        "H2SO4",
+        "CaCO3"
+      ],
       "message": "Efervescência! O ácido foi neutralizado no béquer — reagentes desperdiçados.",
       "equation": "H2SO4 + CaCO3 → CaSO4 + H2O + CO2↑",
       "sound": 120
     },
     {
-      "reagents": ["HCl", "NaOH"],
+      "reagents": [
+        "HCl",
+        "NaOH"
+      ],
       "message": "Neutralização exotérmica: o béquer esquentou e sobrou só água salgada.",
       "equation": "HCl + NaOH → NaCl + H2O"
     },
     {
-      "reagents": ["H2SO4", "NaOH"],
+      "reagents": [
+        "H2SO4",
+        "NaOH"
+      ],
       "message": "Neutralização exotérmica: o béquer esquentou e sobrou só sal e água.",
       "equation": "H2SO4 + 2NaOH → Na2SO4 + 2H2O"
     },
     {
-      "reagents": ["HCl", "H2O2"],
+      "reagents": [
+        "HCl",
+        "H2O2"
+      ],
       "message": "Gás cloro! O peróxido oxidou o HCl e você inalou um pouco.",
       "equation": "2HCl + H2O2 → Cl2↑ + 2H2O",
       "damage": 0.5,
       "sound": 100
     },
     {
-      "reagents": ["H2SO4", "H2O"],
+      "reagents": [
+        "H2SO4",
+        "H2O"
+      ],
       "message": "A água ferveu no ácido e respingou! Sempre adicione o ácido à água, nunca o contrário.",
       "equation": "H2SO4 + H2O → H3O+ + HSO4-  (ΔH muito negativo)",
       "damage": 0.5,
       "sound": 140
     },
     {
-      "reagents": ["H2SO4", "extrato_vegetal"],
+      "reagents": [
+        "H2SO4",
+        "extrato_vegetal"
+      ],
       "message": "O ácido desidratou o extrato: sobrou uma massa preta de carbono.",
       "equation": "C6H12O6 → 6C + 6H2O  (desidratação pelo H2SO4)"
     },
     {
-      "reagents": ["H2O2", "sucata"],
+      "reagents": [
+        "H2O2",
+        "sucata"
+      ],
       "message": "A ferrugem catalisou a decomposição do peróxido: borbulhou e acabou.",
       "equation": "2H2O2 → 2H2O + O2↑  (catalisada por Fe2O3)"
+    },
+    {
+      "reagents": [
+        "vinagre",
+        "CaCO3"
+      ],
+      "message": "Efervescência! O vinagre atacou o calcário e o CO2 escapou para o ar — desperdiçados.",
+      "equation": "CaCO3 + 2CH3COOH → Ca(CH3COO)2 + H2O + CO2↑"
+    },
+    {
+      "reagents": [
+        "vinagre",
+        "NaOH"
+      ],
+      "message": "Neutralização: o vinagre e a soda viraram acetato de sódio e água.",
+      "equation": "CH3COOH + NaOH → CH3COONa + H2O"
+    },
+    {
+      "reagents": [
+        "Fe2O3",
+        "H2SO4"
+      ],
+      "message": "O ácido diluído mal ataca a ferrugem em pó a frio... e sem uma chapa de aço (sucata) não há armadura. Você guardou os itens.",
+      "equation": "Fe2O3 + 3H2SO4 → Fe2(SO4)3 + 3H2O  (lenta a frio)",
+      "keep": true
+    },
+    {
+      "reagents": [
+        "Al",
+        "HCl"
+      ],
+      "message": "O alumínio borbulhou hidrogênio (inflamável!) e se dissolveu: pó desperdiçado.",
+      "equation": "2Al + 6HCl → 2AlCl3 + 3H2↑",
+      "sound": 90
+    },
+    {
+      "reagents": [
+        "Al",
+        "NaOH"
+      ],
+      "message": "Base forte também ataca alumínio: muito hidrogênio e calor. Pó desperdiçado.",
+      "equation": "2Al + 2NaOH + 6H2O → 2Na[Al(OH)4] + 3H2↑",
+      "sound": 90
     }
   ]
 }

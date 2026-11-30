@@ -1,15 +1,15 @@
 """Menu de pausa (ESC) e tela de configurações (GDD §7, Roteiro Etapa 7).
 
-Tela principal: Continuar, Salvar Jogo, Carregar Jogo, Configurações e
-Sair para o Desktop.
-Configurações: volumes (Geral, Efeitos, Ambiente), tela cheia/janela,
+Tela principal: Continuar, Salvar Jogo, Carregar Jogo, Configurações,
+Manual, Menu principal (lobby) e Sair para o Desktop.
+Configurações: volumes (Geral, Efeitos, Música), tela cheia/janela,
 sensibilidade do maçarico e o anel visual de propagação sonora.
 
 Teclado: ↑/↓ (ou W/S) escolhe, ←/→ (ou A/D) ajusta, Enter confirma,
 Esc volta. Mouse: passar por cima seleciona, clicar confirma/ajusta.
 
 O menu só altera o objeto Settings e devolve "ações" para o jogo executar
-("resume", "save", "load", "quit" ou ("setting", nome)).
+("resume", "save", "load", "manual", "lobby", "quit" ou ("setting", nome)).
 """
 import pygame
 
@@ -55,13 +55,15 @@ class PauseMenu:
                 {"label": "Salvar Jogo", "action": "save", "enabled": self.can_save},
                 {"label": "Carregar Jogo", "action": "load", "enabled": self.can_load},
                 {"label": "Configurações", "action": "settings", "enabled": True},
+                {"label": "Manual", "action": "manual", "enabled": True},
+                {"label": "Menu principal", "action": "lobby", "enabled": True},
                 {"label": "Sair para o Desktop", "action": "quit", "enabled": True},
             ]
         low, high = config.TORCH_SENSITIVITY_RANGE
         return [
             {"label": "Volume geral", "slider": "master_volume", "range": (0.0, 1.0), "step": 0.1},
             {"label": "Efeitos", "slider": "sfx_volume", "range": (0.0, 1.0), "step": 0.1},
-            {"label": "Ambiente", "slider": "ambient_volume", "range": (0.0, 1.0), "step": 0.1},
+            {"label": "Música", "slider": "ambient_volume", "range": (0.0, 1.0), "step": 0.1},
             {"label": "Tela cheia", "toggle": "fullscreen"},
             {"label": "Sensibilidade do maçarico", "slider": "torch_sensitivity", "range": (low, high), "step": 0.1},
             {"label": "Anel visual de som", "toggle": "show_sound_rings"},

@@ -24,12 +24,17 @@ KINDS = {
 # origem do som -> [(tipo, quantidade, espalhamento em px)]
 EVENT_EFFECTS = {
     "reacao": [("bubble", 26, 34), ("smoke", 10, 26)],
+    "termita": [("spark", 80, 14), ("smoke", 30, 26)],
     "vapor": [("steam", 18, 14)],
     "armadilha": [("spark", 16, 6)],
     "molas travaram": [("spark", 10, 6)],
     "chave escorregou": [("spark", 6, 4)],
     "porta destrancada": [("dust", 12, 18)],
     "pulo": [("dust", 8, 10)],
+    "garrafa estourou": [("steam", 26, 12), ("dust", 14, 10)],
+    "garrafa chiou": [("steam", 12, 8)],
+    "faisca": [("spark", 30, 6)],
+    "fumaca": [("smoke", 30, 20)],
 }
 
 

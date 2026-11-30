@@ -205,6 +205,70 @@ def log():
     save("log", s, 48, 48)
 
 
+def props():
+    """Elementos do mundo pós-apocalíptico (48 x 48): escombros, farmácia, fábrica."""
+    s = new(48, 48)  # monte de escombros (baixo, pulável)
+    for _ in range(9):
+        cx, cy, r = rng.uniform(10, 38), rng.uniform(12, 38), rng.uniform(5, 10)
+        poly(s, shade((120, 118, 112), rng.uniform(0.8, 1.15)),
+             [(cx + math.cos(a) * r * rng.uniform(0.6, 1.1), cy + math.sin(a) * r * rng.uniform(0.6, 1.1))
+              for a in [i * math.tau / 5 for i in range(5)]])
+    for _ in range(3):  # vergalhões
+        x, y = rng.uniform(8, 36), rng.uniform(8, 36)
+        line(s, (120, 70, 50), (x, y), (x + rng.uniform(-10, 10), y + rng.uniform(-10, 10)), 1.2)
+    save("rubble", s, 48, 48)
+
+    s = new(48, 48)  # prateleira de farmácia/loja
+    rect(s, (96, 80, 62), 2, 6, 44, 36, radius=2)
+    for row_y in (9, 21, 33):
+        for x in range(5, 42, 7):
+            if rng.random() < 0.75:
+                rect(s, rng.choice([(220, 220, 215), (90, 160, 210), (230, 120, 80), (120, 190, 120)]), x, row_y, 5, 8, radius=1)
+    rect(s, (60, 50, 40), 2, 6, 44, 36, width=1.5, radius=2)
+    save("shelf", s, 48, 48)
+
+    s = new(48, 48)  # máquina industrial
+    rect(s, (78, 82, 88), 1, 1, 46, 46, radius=3)
+    for i in range(0, 48, 8):  # faixa zebrada de segurança
+        poly(s, (230, 190, 40), [(i, 1), (i + 4, 1), (i, 5), (i - 4, 5)])
+    rect(s, (58, 62, 68), 8, 10, 32, 28, radius=3)
+    circle(s, (110, 114, 120), (24, 24), 9)
+    circle(s, (58, 62, 68), (24, 24), 4)
+    for y in (13, 17):
+        line(s, (40, 42, 46), (11, y), (19, y), 1.5)
+    rect(s, (34, 36, 40), 1, 1, 46, 46, width=1.5, radius=3)
+    save("machine", s, 48, 48)
+
+    s = new(48, 48)  # tambor químico visto de cima
+    drum = rng.choice([(40, 90, 170), (210, 170, 40)])
+    circle(s, drum, (24, 24), 17)
+    circle(s, shade(drum, 0.7), (24, 24), 17, width=2)
+    circle(s, shade(drum, 0.8), (24, 24), 11, width=1.2)
+    circle(s, (40, 40, 40), (30, 18), 2.5)  # tampa
+    poly(s, (30, 30, 30), [(24, 21), (28, 28), (20, 28)])  # aviso de perigo
+    poly(s, (240, 220, 80), [(24, 22.5), (26.6, 27), (21.4, 27)])
+    save("barrel", s, 48, 48)
+
+    s = new(48, 48)  # silo / tanque
+    circle(s, (150, 154, 158), (24, 24), 22)
+    for r in (17, 11):
+        circle(s, (120, 124, 128), (24, 24), r, width=1)
+    for _ in range(5):
+        circle(s, (150, 90, 60, 160), (rng.uniform(8, 40), rng.uniform(8, 40)), rng.uniform(2, 4))
+    circle(s, (90, 94, 98), (24, 24), 22, width=1.5)
+    rect(s, (70, 74, 78), 21, 3, 6, 4)  # escotilha
+    save("tank", s, 48, 48)
+
+    s = new(48, 48)  # cerca de arame (transparente entre os fios)
+    for i in range(-48, 48, 7):
+        line(s, (150, 155, 160, 200), (i, 0), (i + 48, 48), 0.7)
+        line(s, (150, 155, 160, 200), (i, 48), (i + 48, 0), 0.7)
+    rect(s, (110, 114, 118), 0, 21, 48, 3)
+    for x in (2, 44):
+        rect(s, (90, 94, 98), x, 18, 3, 9)
+    save("fence", s, 48, 48)
+
+
 def tree():
     s = new(96, 96)
     for _ in range(26):  # copa: muitas folhagens sobrepostas
@@ -311,6 +375,27 @@ def pickups():
         line(s, (30, 30, 30), (x, 20), (x + 3, 15), 1.2)
     items["desentupidor"] = s
 
+    s = new(32, 32)  # latas de alumínio amassadas
+    for cx, cy, a in ((11, 12, 0.4), (20, 16, -0.6), (13, 22, 1.2)):
+        pts = [(cx + math.cos(a + k * math.pi / 2) * 6, cy + math.sin(a + k * math.pi / 2) * 3.5) for k in range(4)]
+        poly(s, (200, 205, 212), pts)
+        poly(s, (140, 145, 150), pts, width=0.8)
+    items["latas_aluminio"] = s
+
+    s = new(32, 32)  # tambor enferrujado (óxido de ferro)
+    circle(s, (150, 82, 44), (16, 16), 12)
+    for _ in range(8):
+        circle(s, (110, 58, 30), (rng.uniform(8, 24), rng.uniform(8, 24)), rng.uniform(1.5, 3))
+    circle(s, (90, 50, 30), (16, 16), 12, width=1.5)
+    circle(s, (90, 50, 30), (16, 16), 7, width=1)
+    items["tambor_ferrugem"] = s
+
+    s = new(32, 32)  # kit de sinalização (sinalizadores vermelhos)
+    for x, rot in ((9, -0.3), (16, 0.0), (23, 0.3)):
+        line(s, (210, 40, 40), (x - math.sin(rot) * 9, 6), (x + math.sin(rot) * 9, 26), 4)
+        circle(s, (250, 220, 120), (x - math.sin(rot) * 9, 6), 2)
+    items["kit_sinalizacao"] = s
+
     for name, surface in items.items():
         save(f"pickup_{name}", surface, 32, 32)
 
@@ -352,6 +437,361 @@ def class_icons():
         save(f"icon_{name}", surface, 24, 24)
 
 
+# ----------------------------------------------------------------------
+# Ícones de item do inventário (48 x 48, desenhados numa grade de 32)
+# Cada reagente tem a cara do objeto real de onde veio, com contorno escuro
+# para ler bem em qualquer fundo: bater o olho e saber o que é.
+# ----------------------------------------------------------------------
+ITEM_OUTLINE = (16, 14, 18, 255)
+item_rng = random.Random(42)  # gerador próprio: não altera os sprites acima
+
+
+def outlined(s, thickness=1.1):
+    """Contorno escuro em volta de tudo o que foi desenhado (estilo ícone de jogo)."""
+    mask = pygame.mask.from_surface(s, 40)
+    silhouette = mask.to_surface(setcolor=ITEM_OUTLINE, unsetcolor=(0, 0, 0, 0))
+    out = pygame.Surface(s.get_size(), pygame.SRCALPHA)
+    r = round(thickness * K)
+    for i in range(16):
+        a = math.tau * i / 16
+        out.blit(silhouette, (round(math.cos(a) * r), round(math.sin(a) * r)))
+    out.blit(s, (0, 0))
+    return out
+
+
+def rotated(s, degrees):
+    """Gira o desenho em volta do centro mantendo o tamanho do ícone."""
+    turned = pygame.transform.rotate(s, degrees)
+    out = pygame.Surface(s.get_size(), pygame.SRCALPHA)
+    out.blit(turned, turned.get_rect(center=out.get_rect().center))
+    return out
+
+
+def rock(s, cx, cy, r, color, sides=6, jitter=0.25):
+    pts = [(cx + math.cos(a) * r * item_rng.uniform(1 - jitter, 1 + jitter * 0.4),
+            cy + math.sin(a) * r * item_rng.uniform(1 - jitter, 1 + jitter * 0.4))
+           for a in [i * math.tau / sides + item_rng.uniform(-0.2, 0.2) for i in range(sides)]]
+    poly(s, shade(color, 0.7), [(x + 0.6, y + 1.0) for x, y in pts])    # lado na sombra
+    poly(s, color, pts)
+    top = [pts[i] for i in range(sides) if pts[i][1] <= cy] + [(cx, cy)]
+    if len(top) >= 3:
+        poly(s, shade(color, 1.12), top)                                    # face iluminada
+
+
+def heap(s, cx, base_y, w, h, color):
+    """Montinho de pó com brilho no topo."""
+    ellipse(s, shade(color, 0.75), cx - w / 2, base_y - h * 0.45, w, h * 0.9)
+    poly(s, color, [(cx - w / 2, base_y), (cx - w * 0.12, base_y - h), (cx + w * 0.12, base_y - h), (cx + w / 2, base_y)])
+    ellipse(s, color, cx - w / 2, base_y - h * 0.35, w, h * 0.7)
+    for _ in range(14):
+        x = item_rng.uniform(cx - w * 0.35, cx + w * 0.35)
+        y = item_rng.uniform(base_y - h * 0.8, base_y - 1)
+        circle(s, shade(color, item_rng.uniform(0.8, 1.25)), (x, y), 0.6)
+
+
+def glint(s, cx, cy, size, color=(255, 255, 255, 230)):
+    """Estrelinha de brilho (metal, vidro)."""
+    poly(s, color, [(cx, cy - size), (cx + size * 0.25, cy - size * 0.25), (cx + size, cy),
+                    (cx + size * 0.25, cy + size * 0.25), (cx, cy + size), (cx - size * 0.25, cy + size * 0.25),
+                    (cx - size, cy), (cx - size * 0.25, cy - size * 0.25)])
+
+
+def item_icons():
+    icons = {}
+
+    # Calcário triturado: pedras brancas de concreto + pó
+    s = new(32, 32)
+    ellipse(s, (236, 232, 220), 4, 24, 24, 5)
+    for cx, cy, r in ((11, 19, 6.5), (21, 19, 6), (16, 11, 5.5), (24, 25, 3.5), (8, 25, 3)):
+        rock(s, cx, cy, r, (228, 224, 208))
+    for _ in range(10):
+        circle(s, (150, 148, 140), (item_rng.uniform(7, 25), item_rng.uniform(9, 26)), 0.5)
+    icons["CaCO3"] = outlined(s)
+
+    # Bicarbonato de sódio: caixinha de farmácia + montinho branco
+    s = new(32, 32)
+    poly(s, (210, 212, 214), [(5, 10), (10, 6), (23, 6), (18, 10)])        # tampa
+    poly(s, (196, 198, 202), [(18, 10), (23, 6), (23, 24), (18, 28)])      # lateral
+    rect(s, (244, 244, 240), 5, 10, 13, 18)                               # frente
+    rect(s, (40, 110, 205), 5, 14, 13, 6)                                 # faixa azul
+    poly(s, (30, 86, 165), [(18, 14), (23, 10), (23, 16), (18, 20)])
+    rect(s, (255, 255, 255), 8, 15.5, 7, 1.4)
+    rect(s, (255, 255, 255), 8, 18, 4, 1.0)
+    heap(s, 25, 29, 9, 5, (250, 250, 248))
+    icons["NaHCO3"] = outlined(s)
+
+    # Soda cáustica: pote baixo de pastilhas brancas com rótulo de corrosivo
+    s = new(32, 32)
+    rect(s, (190, 215, 225, 150), 6, 11, 20, 17, radius=3)                 # vidro
+    for _ in range(26):
+        circle(s, (248, 248, 244), (item_rng.uniform(8.5, 23.5), item_rng.uniform(16, 26)), 1.3)
+    rect(s, (200, 50, 40), 5, 7, 22, 5, radius=1.5)                       # tampa vermelha
+    rect(s, (150, 30, 25), 5, 10.5, 22, 1.2)
+    poly(s, (245, 145, 30), [(16, 14.5), (21, 19.5), (16, 24.5), (11, 19.5)])  # losango de perigo
+    poly(s, (30, 30, 30), [(16, 16.5), (19, 19.5), (16, 22.5), (13, 19.5)], width=0.8)
+    rect(s, (255, 255, 255, 120), 8, 12.5, 1.5, 13)                       # reflexo
+    icons["NaOH"] = outlined(s)
+
+    # Carvão ativado: torrões pretos e porosos
+    s = new(32, 32)
+    for cx, cy, r in ((11, 20, 7), (21, 21, 6.5), (16, 12, 5.5)):
+        rock(s, cx, cy, r, (52, 50, 54), sides=7)
+    for _ in range(22):
+        circle(s, (24, 22, 26), (item_rng.uniform(6, 26), item_rng.uniform(8, 27)), item_rng.uniform(0.5, 0.9))
+    glint(s, 14, 9.5, 1.6, (180, 180, 190, 200))
+    glint(s, 23, 17, 1.2, (180, 180, 190, 170))
+    icons["carvao_ativado"] = outlined(s)
+
+    # Ácido clorídrico (muriático): galão plástico com alça e líquido amarelado
+    s = new(32, 32)
+    rect(s, (226, 232, 236), 6, 9, 20, 20, radius=4)                      # galão branco
+    rect(s, (226, 232, 236), 18, 4, 7, 7, width=2.2, radius=2)            # alça
+    rect(s, (200, 50, 40), 8, 4, 6, 5, radius=1)                          # tampa
+    rect(s, (238, 214, 90, 230), 7.5, 17, 17, 10.5, radius=3)             # nível do ácido
+    rect(s, (255, 240, 150), 7.5, 17, 17, 1.4)
+    poly(s, (255, 176, 40), [(16, 11), (20.5, 15.5), (16, 20), (11.5, 15.5)])  # perigo
+    line(s, (30, 30, 30), (16, 13), (16, 16.5), 1)
+    circle(s, (30, 30, 30), (16, 18), 0.6)
+    icons["HCl"] = outlined(s)
+
+    # Ácido sulfúrico de bateria: béquer de laboratório com raio (eletrólito)
+    s = new(32, 32)
+    poly(s, (200, 225, 235, 120), [(7, 6), (25, 6), (24, 28), (8, 28)])  # vidro
+    poly(s, (210, 225, 120, 210), [(7.6, 14), (24.4, 14), (24, 28), (8, 28)])  # líquido
+    line(s, (240, 250, 190), (7.6, 14), (24.4, 14), 1.1)
+    poly(s, (235, 245, 250), [(5, 5), (8, 6), (7, 8)])                    # bico
+    for y in (10, 14, 18, 22):
+        line(s, (240, 248, 252), (20, y), (23.5, y), 0.7)                 # graduação
+    rect(s, (34, 34, 38), 10, 17, 9, 8, radius=1)                         # rótulo de bateria
+    poly(s, (255, 214, 40), [(15.5, 18), (12, 21.6), (14.5, 21.6), (13.3, 24.4), (17, 20.4), (14.5, 20.4)])
+    line(s, (255, 255, 255, 150), (9, 8), (10, 26), 1)                    # reflexo
+    icons["H2SO4"] = outlined(s)
+
+    # Etanol (álcool 70%): frasco alto transparente, tampa azul, rótulo com chama
+    s = new(32, 32)
+    rect(s, (40, 110, 210), 13, 2, 6, 5, radius=1.5)                      # tampa
+    rect(s, (215, 232, 240, 170), 10, 7, 12, 23, radius=3)                # frasco
+    rect(s, (196, 226, 245, 200), 10.6, 12, 10.8, 17.4, radius=2.5)       # álcool
+    rect(s, (250, 250, 250), 10, 15, 12, 9)                               # rótulo
+    rect(s, (40, 110, 210), 10, 15, 12, 2.4)
+    poly(s, (60, 150, 255), [(16, 17.8), (18.4, 21.2), (16, 23.4), (13.6, 21.2)])  # chama
+    poly(s, (160, 210, 255), [(16, 19.8), (17.2, 21.6), (16, 22.6), (14.8, 21.6)])
+    line(s, (255, 255, 255, 170), (12, 8.5), (12, 14), 1)
+    icons["C2H5OH"] = outlined(s)
+
+    # Água oxigenada: frasco marrom com bico branco (o de farmácia)
+    s = new(32, 32)
+    poly(s, (245, 245, 240), [(14, 6), (18, 6), (16.6, 1.5), (15.4, 1.5)])  # bico
+    rect(s, (240, 240, 236), 12.5, 6, 7, 4, radius=1)
+    rect(s, (118, 62, 26), 9, 10, 14, 19, radius=4)                       # frasco âmbar
+    rect(s, (150, 84, 38), 9, 10, 4.5, 19, radius=3)
+    rect(s, (250, 250, 250), 10.5, 16, 11, 7, radius=1)
+    rect(s, (60, 170, 220), 10.5, 16, 11, 2)
+    for bx, by in ((13.5, 20.5), (16.5, 21), (18.5, 19.6)):              # bolhinhas de O2
+        circle(s, (60, 170, 220), (bx, by), 0.9, width=0.4)
+    icons["H2O2"] = outlined(s)
+
+    # Extrato vegetal: folhas de babosa e uma gota de gel
+    s = new(32, 32)
+    base = (13, 29)
+    for tilt, length, color in ((-38, 21, (60, 135, 70)), (8, 24, (70, 150, 80)), (44, 19, (84, 165, 90))):
+        a = math.radians(tilt)
+
+        def at(across, along):  # coordenadas da folha (eixo "along" sobe da base)
+            return (base[0] + across * math.cos(a) + along * math.sin(a),
+                    base[1] + across * math.sin(a) - along * math.cos(a))
+        poly(s, color, [at(0, 0), at(-2.8, length * 0.4), at(-0.4, length), at(0.6, length), at(2.8, length * 0.4)])
+        poly(s, shade(color, 1.25), [at(0, 1), at(-0.8, length * 0.4), at(0, length * 0.85), at(0.8, length * 0.4)])
+        for k in range(1, 4):                                            # espinhos na borda
+            along = length * k / 4.5
+            width = 2.8 * (1 - abs(along / length - 0.4))
+            line(s, (220, 240, 200), at(-width, along), at(-width - 1, along + 0.8), 0.6)
+    poly(s, (150, 230, 160, 235), [(24, 18), (27.5, 24), (20.5, 24)])     # gota de gel
+    circle(s, (150, 230, 160, 235), (24, 25), 3.5)
+    circle(s, (230, 255, 230), (23, 24.4), 1)
+    icons["extrato_vegetal"] = outlined(s)
+
+    # Sucata de ferro oxidada: chapa dobrada com manchas de ferrugem e furos
+    s = new(32, 32)
+    poly(s, (132, 134, 140), [(3, 13), (17, 7), (29, 12), (27, 24), (13, 28), (5, 22)])
+    poly(s, (104, 106, 112), [(17, 7), (29, 12), (27, 24), (16, 19)])     # dobra
+    for _ in range(9):
+        circle(s, item_rng.choice([(160, 82, 40), (130, 62, 30), (178, 100, 52)]),
+               (item_rng.uniform(7, 25), item_rng.uniform(11, 24)), item_rng.uniform(1.2, 2.8))
+    for hx, hy in ((8, 15), (11, 24), (24, 21)):
+        circle(s, (30, 30, 34), (hx, hy), 1.1)
+    icons["sucata"] = outlined(s)
+
+    # Pó de alumínio: montinho prateado e brilhante
+    s = new(32, 32)
+    heap(s, 16, 28, 24, 14, (196, 202, 212))
+    for gx, gy, size in ((11, 18, 2.6), (20, 22, 1.8), (17, 15, 1.4), (24, 10, 2.4)):
+        glint(s, gx, gy, size)
+    icons["Al"] = outlined(s)
+
+    # Óxido de ferro III: pó vermelho-ferrugem num almofariz com pistilo
+    s = new(32, 32)
+    line(s, (150, 150, 156), (17, 18), (26, 5), 3.4)                      # pistilo
+    circle(s, (170, 170, 176), (26, 5), 2.2)
+    ellipse(s, (166, 72, 40), 6, 13, 20, 7)                               # pó
+    for _ in range(12):
+        circle(s, item_rng.choice([(186, 84, 46), (140, 56, 30)]), (item_rng.uniform(9, 23), item_rng.uniform(14, 18)), 0.8)
+    poly(s, (176, 176, 182), [(4, 16.5), (28, 16.5), (25, 24), (20, 28), (12, 28), (7, 24)])  # almofariz
+    line(s, (206, 206, 212), (5, 17.2), (27, 17.2), 1.2)
+    rect(s, (150, 150, 156), 11, 27.5, 10, 2.2, radius=1)
+    icons["Fe2O3"] = outlined(s)
+
+    # Sinalizador de estrada: bastão vermelho soltando faíscas
+    s = new(32, 32)
+    stick = new(32, 32)
+    rect(stick, (205, 38, 38), 13, 9, 6, 21, radius=1.5)
+    rect(stick, (235, 80, 70), 13, 9, 2, 21, radius=1)
+    rect(stick, (245, 245, 245), 13, 14, 6, 2.2)
+    rect(stick, (40, 40, 40), 13, 6, 6, 3.4, radius=1)                     # ponta acesa
+    s.blit(rotated(stick, -35), (0, 0))
+    s = outlined(s)
+    circle(s, (255, 180, 60, 150), (9.5, 6.5), 4.2)                       # brilho (sem contorno)
+    circle(s, (255, 240, 180), (9.5, 6.5), 2)
+    for sx, sy in ((4, 3), (14, 2.5), (5, 11), (15, 7.5), (3, 7)):
+        circle(s, (255, 214, 90), (sx, sy), 0.7)
+    icons["sinalizador"] = s
+
+    # Carga de termita: lata com faixa de perigo e pavio aceso
+    s = new(32, 32)
+    rect(s, (84, 88, 94), 8, 11, 16, 18, radius=2)
+    ellipse(s, (118, 122, 128), 8, 8.5, 16, 5)
+    rect(s, (102, 106, 112), 8, 11, 4, 18, radius=1.5)
+    for i in range(4):                                                   # faixa zebrada
+        x = 8 + i * 4
+        poly(s, (245, 196, 30), [(x, 17), (x + 2, 17), (x + 4, 22), (x + 2, 22)])
+    line(s, (30, 30, 30), (8, 17), (24, 17), 0.6)
+    line(s, (30, 30, 30), (8, 22), (24, 22), 0.6)
+    line(s, (70, 50, 30), (16, 10), (19, 4.5), 1)                         # pavio
+    s = outlined(s)
+    circle(s, (255, 150, 40, 160), (19.5, 4), 3)
+    circle(s, (255, 245, 200), (19.5, 4), 1.2)
+    icons["termita"] = s
+
+    # Água: gota azul brilhante
+    s = new(32, 32)
+    poly(s, (60, 140, 235), [(16, 2), (24.5, 16), (7.5, 16)])
+    circle(s, (60, 140, 235), (16, 19.5), 9)
+    circle(s, (90, 170, 250), (15, 18.5), 7)
+    ellipse(s, (220, 238, 255), 10.5, 15.5, 3.2, 6)
+    circle(s, (220, 238, 255), (12.5, 24), 1)
+    icons["H2O"] = outlined(s)
+
+    # Maçarico portátil: cilindro de gás, bocal de latão e chama azul
+    s = new(32, 32)
+    rect(s, (200, 50, 40), 4, 13, 10, 16, radius=3)                       # cilindro
+    rect(s, (230, 90, 70), 5.5, 14, 2.5, 14, radius=1)
+    rect(s, (240, 240, 240), 4, 19, 10, 3)
+    rect(s, (196, 160, 60), 6, 9, 6, 5, radius=1)                         # válvula
+    rect(s, (196, 160, 60), 11, 10, 10, 3, radius=1)                      # bocal
+    rect(s, (60, 60, 64), 7, 7, 4, 2.5)                                   # registro
+    s = outlined(s)
+    poly(s, (70, 140, 255, 220), [(21, 9.5), (30, 11.5), (21, 13.5)])     # chama
+    poly(s, (190, 225, 255), [(21, 10.6), (26, 11.5), (21, 12.4)])
+    icons["macarico"] = s
+
+    for name, surface in icons.items():
+        save(f"item_{name}", surface, 48, 48)
+
+
+def minigame_icons():
+    """Itens e fonte dos minigames (desenhados por último: não mudam os sprites anteriores)."""
+    icons = {}
+
+    # Vinagre: garrafa de vidro com líquido âmbar claro e rótulo vermelho
+    s = new(32, 32)
+    rect(s, (200, 225, 235, 140), 10, 11, 12, 18, radius=3)               # corpo de vidro
+    rect(s, (200, 225, 235, 140), 13, 5, 6, 7)                            # gargalo
+    rect(s, (236, 206, 140, 230), 10.6, 15, 10.8, 13.4, radius=2.5)       # vinagre
+    rect(s, (196, 50, 40), 12, 2.5, 8, 3.5, radius=1)                     # tampa
+    rect(s, (196, 50, 40), 10.6, 18, 10.8, 6)                             # rótulo
+    rect(s, (250, 240, 220), 12, 19.5, 8, 1.2)
+    rect(s, (250, 240, 220), 12, 21.5, 5, 1.0)
+    rect(s, (255, 255, 255, 130), 11.5, 12, 1.4, 15)
+    icons["vinagre"] = outlined(s)
+
+    # Garrafa de CO2: PET transparente, tampa azul, papelote de bicarbonato e bolhas
+    s = new(32, 32)
+    rect(s, (190, 225, 240, 150), 9, 10, 14, 19, radius=5)
+    rect(s, (190, 225, 240, 150), 13, 5, 6, 6)
+    rect(s, (40, 110, 205), 12.5, 2.5, 7, 3.5, radius=1)
+    rect(s, (236, 214, 160, 220), 9.6, 19, 12.8, 9.4, radius=4)           # vinagre
+    poly(s, (250, 250, 246), [(13, 12), (19, 12.5), (18, 19), (14, 18.5)])  # papelote
+    line(s, (200, 200, 196), (13.5, 15), (18.5, 15.5), 0.6)
+    for bx, by, r in ((12, 23, 1.1), (16, 21, 0.9), (20, 24.5, 1.2), (18, 26.5, 0.7)):
+        circle(s, (255, 255, 255, 220), (bx, by), r, width=0.4)
+    rect(s, (255, 255, 255, 120), 10.5, 11, 1.4, 16)
+    icons["garrafa_co2"] = outlined(s)
+
+    for name, surface in icons.items():
+        save(f"item_{name}", surface, 48, 48)
+
+    # Armário de cozinha (fonte do vinagre), visto de cima
+    s = new(32, 32)
+    rect(s, (150, 106, 66), 4, 7, 24, 19, radius=2)
+    rect(s, (120, 82, 50), 4, 7, 24, 19, width=1.2, radius=2)
+    line(s, (100, 70, 42), (16, 8), (16, 25), 1.2)
+    circle(s, (230, 220, 200), (14, 16.5), 1.1)
+    circle(s, (230, 220, 200), (18, 16.5), 1.1)
+    rect(s, (236, 206, 140), 21, 3, 4, 6, radius=1)                       # garrafa em cima
+    rect(s, (196, 50, 40), 21.5, 1.8, 3, 1.8)
+    save("pickup_armario_cozinha", s, 32, 32)
+
+
+def flame_test_icons():
+    """Sais do teste de chama e a bomba de fumaça (por último: não mexem nos anteriores)."""
+    icons = {}
+
+    # Nitrato de estrôncio: pote de cristais brancos, tampa vermelha e chaminha carmim
+    s = new(32, 32)
+    rect(s, (200, 225, 235, 140), 7, 11, 18, 17, radius=3)
+    for x, y in ((10, 22), (14, 24), (18, 22), (22, 24), (12, 19), (16, 20), (20, 19), (11, 26), (19, 26)):
+        poly(s, (248, 248, 246), [(x, y - 2), (x + 1.6, y), (x, y + 2), (x - 1.6, y)])
+    rect(s, (200, 30, 60), 6, 7, 20, 5, radius=1.5)
+    poly(s, (235, 28, 64), [(16, 13), (19, 18), (16, 21), (13, 18)])
+    poly(s, (255, 150, 160), [(16, 15.5), (17.4, 18), (16, 19.5), (14.6, 18)])
+    rect(s, (255, 255, 255, 120), 8.5, 12, 1.4, 14)
+    icons["nitrato_estroncio"] = outlined(s)
+
+    # Sulfato de cobre: cristais azuis em losango
+    s = new(32, 32)
+    for cx, cy, r in ((11, 20, 6), (20, 21, 6.5), (16, 12, 5), (24, 13, 3.5), (8, 12, 3)):
+        poly(s, (30, 110, 220), [(cx, cy - r), (cx + r * 0.8, cy), (cx, cy + r), (cx - r * 0.8, cy)])
+        poly(s, (90, 170, 255), [(cx, cy - r), (cx + r * 0.8, cy), (cx, cy)])
+        glint(s, cx - r * 0.2, cy - r * 0.45, r * 0.25, (220, 240, 255, 220))
+    icons["sulfato_cobre"] = outlined(s)
+
+    # Salitre: saco de papel pardo com cristais brancos derramando
+    s = new(32, 32)
+    poly(s, (176, 136, 86), [(6, 9), (22, 7), (25, 27), (8, 28)])
+    poly(s, (150, 112, 68), [(6, 9), (22, 7), (21, 11), (7, 12)])
+    line(s, (120, 90, 54), (9, 16), (22, 15), 0.8)
+    heap(s, 24, 29, 10, 6, (250, 250, 248))
+    for x, y in ((22, 25), (26, 26), (24, 23)):
+        poly(s, (255, 255, 255), [(x, y - 1.5), (x + 1.2, y), (x, y + 1.5), (x - 1.2, y)])
+    poly(s, (196, 120, 255), [(13, 18), (15.5, 21.5), (13, 25), (10.5, 21.5)])
+    icons["salitre"] = outlined(s)
+
+    # Bomba de fumaça: tubo de papelão com pavio e nuvenzinha branca
+    s = new(32, 32)
+    rect(s, (130, 130, 124), 9, 13, 14, 16, radius=3)
+    rect(s, (160, 160, 152), 9, 13, 4, 16, radius=2)
+    rect(s, (60, 60, 60), 9, 18, 14, 2.5)
+    line(s, (70, 50, 30), (16, 13), (18, 8), 1)
+    s = outlined(s)
+    for cx, cy, r in ((20, 6, 3.5), (24, 4.5, 3), (16.5, 4, 2.6), (22, 2.5, 2.2)):
+        circle(s, (236, 236, 240, 230), (cx, cy), r)
+    circle(s, (255, 190, 80), (18, 8), 1.2)
+    icons["bomba_fumaca"] = s
+
+    for name, surface in icons.items():
+        save(f"item_{name}", surface, 48, 48)
+
+
 if __name__ == "__main__":
     pygame.init()
     print(f"Gerando sprites em {OUT_DIR}")
@@ -364,7 +804,11 @@ if __name__ == "__main__":
         wall(variant)
     car()
     log()
+    props()
     tree()
     traps()
     pickups()
     class_icons()
+    item_icons()
+    minigame_icons()
+    flame_test_icons()

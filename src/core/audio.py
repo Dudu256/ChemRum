@@ -3,8 +3,12 @@
 Carrega todos os .wav de assets/audio/ (gerados por tools/generate_sounds.py
 ou trocados por gravações reais com o mesmo nome) e toca:
   * sons do mundo com atenuação pela distância e balanço esquerda/direita;
-  * dois canais reservados: ambiente (loop por bioma) e maçarico (loop);
-  * três volumes independentes: Geral x Efeitos e Geral x Ambiente.
+  * um canal reservado para o maçarico (loop);
+  * a trilha sonora em streaming (pygame.mixer.music), em loop do lobby ao fim
+    do jogo: assets/music/theme.wav (gerada por tools/generate_music.py) ou,
+    se existir, uma faixa própria em assets/music/custom.ogg/.mp3/.wav/.flac,
+    que fica fora do Git (.gitignore);
+  * três volumes independentes: Geral x Efeitos e Geral x Música.
 
 Se não houver dispositivo de som (ex.: servidor sem placa de áudio), o
 gerenciador fica mudo e o jogo continua normalmente.
@@ -17,13 +21,19 @@ import config
 EVENT_SOUNDS = {
     "armadilha": "trap_snap",
     "reacao": "fizz",
+    "termita": "thermite",
     "clec": "lock_clec",
     "chave escorregou": "lock_slip",
     "molas travaram": "lock_jam",
     "vapor": "steam",
     "porta destrancada": "lock_open",
+    "garrafa estourou": "bottle_pop",
+    "garrafa chiou": "steam",
+    "faisca": "spark_zap",
+    "fumaca": "steam",
 }
 FLOOR_STEP = {"grass": "step_grass", "dirt": "step_dirt", "concrete": "step_concrete", "metal": "step_metal"}
+MUSIC_FORMATS = (".ogg", ".mp3", ".wav", ".flac", ".opus")
 
 
 def sound_for_event(event) -> str:
@@ -38,12 +48,11 @@ class AudioManager:
         self.settings = settings
         self.sounds = {}
         self.enabled = enabled and self._init_mixer()
-        self._ambient_name = None
+        self.music_track = None   # nome do arquivo da trilha tocando (ou None)
         if self.enabled:
             pygame.mixer.set_num_channels(config.AUDIO_CHANNELS)
-            pygame.mixer.set_reserved(2)
-            self.ambient_channel = pygame.mixer.Channel(0)
-            self.torch_channel = pygame.mixer.Channel(1)
+            pygame.mixer.set_reserved(1)
+            self.torch_channel = pygame.mixer.Channel(0)
             for path in sorted(config.AUDIO_DIR.glob("*.wav")):
                 try:
                     self.sounds[path.stem] = pygame.mixer.Sound(str(path))
@@ -66,13 +75,14 @@ class AudioManager:
         return self.settings.master_volume * self.settings.sfx_volume
 
     @property
-    def ambient_gain(self) -> float:
-        return self.settings.master_volume * self.settings.ambient_volume
+    def music_gain(self) -> float:
+        # A opção se chama "ambient_volume" no settings.json por compatibilidade com saves antigos.
+        return self.settings.master_volume * self.settings.ambient_volume * config.MUSIC_GAIN
 
     def apply_volumes(self) -> None:
         if not self.enabled:
             return
-        self.ambient_channel.set_volume(self.ambient_gain)
+        pygame.mixer.music.set_volume(self.music_gain)
         self.torch_channel.set_volume(self.sfx_gain * 0.6)
 
     # --- efeitos -------------------------------------------------------
@@ -118,20 +128,31 @@ class AudioManager:
         elif not on and self.torch_channel.get_busy():
             self.torch_channel.fadeout(150)
 
-    def set_ambient(self, name: str) -> None:
-        """Troca o som ambiente (loop) com transição suave."""
-        if not self.enabled or name == self._ambient_name:
-            return
-        self._ambient_name = name
-        sound = self.sounds.get(name)
-        if sound is None:
-            self.ambient_channel.fadeout(600)
-            return
-        self.ambient_channel.play(sound, loops=-1, fade_ms=1200)
-
     def pause_loops(self, paused: bool) -> None:
-        """Pausa ambiente e maçarico (os cliques do menu continuam tocando)."""
+        """Pausa o maçarico no menu ESC (a música e os cliques do menu continuam)."""
         if not self.enabled:
             return
-        for channel in (self.ambient_channel, self.torch_channel):
-            channel.pause() if paused else channel.unpause()
+        self.torch_channel.pause() if paused else self.torch_channel.unpause()
+
+    # --- trilha sonora -------------------------------------------------
+    @staticmethod
+    def music_candidates() -> list:
+        """Faixa própria (assets/music/custom.*) primeiro; depois a trilha gerada."""
+        custom = sorted(p for p in config.MUSIC_DIR.glob("custom.*") if p.suffix.lower() in MUSIC_FORMATS)
+        return custom + [config.MUSIC_FILE]
+
+    def start_music(self) -> None:
+        """Começa a trilha em loop, entrando devagar. Sem arquivo válido, segue em silêncio."""
+        if not self.enabled or self.music_track is not None:
+            return
+        for path in self.music_candidates():
+            if not path.is_file():
+                continue
+            try:
+                pygame.mixer.music.load(str(path))
+            except pygame.error:
+                continue   # formato não suportado: tenta a próxima
+            pygame.mixer.music.play(loops=-1, fade_ms=config.MUSIC_FADE_IN_MS)
+            self.music_track = path.name
+            self.apply_volumes()   # carregar uma faixa volta o volume da música ao máximo
+            return

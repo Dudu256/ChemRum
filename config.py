@@ -17,6 +17,8 @@ ITEMS_FILE = DATA_DIR / "items.json"
 RECIPES_FILE = DATA_DIR / "recipes.json"
 SAVE_DIR = BASE_DIR / "saves"
 AUDIO_DIR = BASE_DIR / "assets" / "audio"
+MUSIC_DIR = BASE_DIR / "assets" / "music"
+MUSIC_FILE = MUSIC_DIR / "theme.wav"   # trilha original (tools/generate_music.py); custom.* tem prioridade
 SPRITES_DIR = BASE_DIR / "assets" / "sprites"
 FONT_FILE = BASE_DIR / "assets" / "fonts" / "DejaVuSansMono.ttf"
 FONT_BOLD_FILE = BASE_DIR / "assets" / "fonts" / "DejaVuSansMono-Bold.ttf"
@@ -33,6 +35,8 @@ AUDIO_RATE = 22050
 AUDIO_CHANNELS = 24
 SOUND_MAX_DISTANCE = 900.0   # px: além disso um som do mundo não é ouvido pelo jogador
 SOUND_PAN_DISTANCE = 600.0   # px de deslocamento lateral para o som ir todo para um lado
+MUSIC_GAIN = 0.8             # a trilha fica um pouco abaixo dos efeitos (passos e zumbis são informação)
+MUSIC_FADE_IN_MS = 4000      # a música entra devagar ao abrir o jogo
 # Abaixo de ~0,65x o equilíbrio térmico (T_amb + P·s/k) nem chega aos 180 °C da zona ideal.
 TORCH_SENSITIVITY_RANGE = (0.7, 1.5)
 
@@ -128,6 +132,7 @@ ACID_DAMAGE = 1.0                 # piso corrosivo: dano químico por tick de i-
 ACID_SLOW = 0.5                   # multiplicador de velocidade dentro da poça
 EFFERVESCENCE_TIME = 1.5          # s de borbulhamento ao neutralizar
 CORROSION_TIME = 3.0              # s até a grade ceder ("após alguns segundos")
+THERMITE_BURN_TIME = 2.5          # s de queima até o portão de aço ceder
 MESSAGE_DURATION = 4.5            # s que um aviso fica na tela (explicações químicas são longas)
 MAX_MESSAGES = 3
 GAS_FILTER_MAX_TIME = 60.0        # s máximos acumulados de filtro de gás
@@ -143,18 +148,31 @@ LOCK_CYLINDER_MM = 12.0     # diâmetro do cilindro (L0) usado no cálculo da fo
 LOCK_AMBIENT_TEMP = 25.0    # °C
 LOCK_HEAT_RATE = 85.0       # °C/s entregues pelo maçarico
 TORCH_SENSITIVITY = 1.0     # multiplicador (vira opção de Configurações na Etapa 7)
-LOCK_COOLING_K = 0.25       # 1/s — resfriamento de Newton: dT/dt = -k (T - T_amb)
-LOCK_IDEAL_MIN = 180.0      # °C — início da zona ideal ("clec")
-LOCK_IDEAL_MAX = 240.0      # °C — fim da zona ideal
-LOCK_OVERHEAT = 260.0       # °C — acima disso as molas destemperam e a tranca trava
-LOCK_UNJAM_TEMP = 50.0      # °C — temperatura para destravar esperando
-LOCK_WATER_COOLING = 220.0  # °C removidos por uma dose de água
-LOCK_TORQUE_COOLDOWN = 1.0  # s de espera após forçar fora da janela
+LOCK_HEAT_LAG = 2.0         # 1/s — inércia térmica: o calor da chama chega ao latão com atraso (~+40 °C depois de soltar)
+LOCK_COOLING_K = 0.06       # 1/s — resfriamento de Newton, lento (latão maciço): dT/dt = -k (T - T_amb)
+LOCK_WINDOW_START_RANGE = (170.0, 220.0)  # °C — início da zona ideal, sorteado por fechadura (óxido diferente)
+LOCK_WINDOW_WIDTH = 30.0    # °C — largura da zona ideal ("clec" ao entrar nela subindo)
+LOCK_OVERHEAT_MARGIN = 25.0 # °C acima da zona: as molas destemperam e a tranca trava
+LOCK_UNJAM_TEMP = 80.0      # °C — temperatura para destravar (esperando leva ~30 s; uma dose de água resolve)
+LOCK_WATER_COOLING = 240.0  # °C removidos por uma dose de água
+LOCK_TURN_TIME = 1.2        # s segurando o torque dentro da zona para a chave girar
+LOCK_TORQUE_COOLDOWN = 1.2  # s de espera depois que a chave escorrega
+LOCK_OPEN_CELEBRATION = 1.0 # s mostrando a fechadura aberta antes de fechar o minigame
 LOCK_CLEC_FLASH = 0.5       # s do pulso visual do "clec"
 LOCK_SOUND_CLEC = 90.0      # raios dos sons emitidos pela fechadura (px)
 LOCK_SOUND_SLIP = 150.0
 LOCK_SOUND_JAM = 200.0
 LOCK_SOUND_OPEN = 130.0
+
+# Minigames de reações (src/minigames/)
+TITRATION_CAUSTIC_DAMAGE = 0.5   # titulação: passar muito do ponto com NaOH respinga solução cáustica
+SCORE_TITRATION_PRECISE = 1.5    # multiplicador por parar com pH entre 6,4 e 7,6
+CO2_HAND_BURST_DAMAGE = 0.5      # garrafa de CO2 estourando na mão (estilhaços: dano físico)
+CO_DAMAGE = 0.5                  # chama amarela por muito tempo: monóxido de carbono
+SCORE_FLAME_TEST = 40            # frasco identificado corretamente no teste de chama
+BATTERY_FUSE_SOUND = 220.0       # faísca do fusível queimando (px)
+BATTERY_OPEN_SOUND = 110.0       # bobina puxando o ferrolho
+SMOKE_SOUND_RADIUS = 80.0        # chiado da bomba de fumaça acendendo
 
 # ---------------------------------------------------------------------------
 # Zumbis, visão e furtividade (GDD §5 e Roteiro Etapa 5)
@@ -193,6 +211,7 @@ SECTOR_ROWS = 24           # 2 células de 12
 SECTOR_GATE_STRIP = 6      # colunas da faixa de entrada (onde fica o gargalo)
 SECTOR_CELL = 12
 SECTOR_MAIN_ROW = 6        # linha do corredor que liga um setor ao próximo
+MAX_SECTORS = 15           # campanha: o Setor 15 termina no portão de saída (vitória)
 ZOMBIES_FROM_SECTOR = 3    # zumbis só a partir do Setor 3
 MAX_ROAMING_ZOMBIES = 4
 SECTOR_BANNER_TIME = 4.5   # s do aviso discreto de setor
@@ -211,6 +230,7 @@ SCORE_DISCOVERY = 50            # primeira vez que uma reação entra no caderno
 SCORE_UNLOCK = 120              # fechadura térmica aberta
 SCORE_UNLOCK_NO_OVERHEAT = 2.0  # multiplicador por abrir sem superaquecer
 SCORE_PER_SECTOR = 250          # x número do setor alcançado
+SCORE_VICTORY = 5000            # escapar da zona (fim do Setor 15)
 EFFICIENCY_STEP = 0.25          # +0,25 no multiplicador a cada ação limpa
 EFFICIENCY_MAX = 3.0            # desperdício (reagente errado, mistura perigosa, trava) zera para 1,0
 
@@ -309,11 +329,14 @@ KEY_BENCH_CLEAR = pygame.K_BACKSPACE
 KEY_LOCK_HEAT = pygame.K_SPACE
 KEYS_LOCK_TORQUE = (pygame.K_e,)
 KEY_LOCK_WATER = pygame.K_f
+KEY_THROW = pygame.K_g           # garrafa de CO2: segurar agita, soltar arremessa
+KEY_SMOKE = pygame.K_f           # bomba de fumaça: acende e larga aos pés
 KEYS_LOCK_EXIT = (pygame.K_ESCAPE, pygame.K_TAB, pygame.K_q)
 
 # Teclas de teste (somente com DEBUG_MODE = True)
 KEY_DEBUG_ADD_ARMOR = pygame.K_F5
 KEY_DEBUG_HEAL = pygame.K_F6
 KEY_DEBUG_LOCK_KIT = pygame.K_F7   # maçarico + 2 doses de água
+KEY_DEBUG_MINIGAME_KIT = pygame.K_F4   # itens para testar os minigames de reações
 KEY_DEBUG_ZOMBIES = pygame.K_F8    # liga/desliga os zumbis (testar o resto em paz)
 KEY_DEBUG_SPRITES = pygame.K_F9    # alterna sprites <-> primitivas (validação da Etapa 8)

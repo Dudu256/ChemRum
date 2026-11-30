@@ -20,12 +20,15 @@ Cadeia de desafios das Etapas 3 e 4 (mini tool-gating):
        e outra bateria = segunda placa de armadura
     Paralelo: carvão ativado + NaOH = filtro de gás -> HCl extra dentro da
     nuvem de cloro.
+    Minigames: NaOH/NaHCO3 na poça abre a titulação; vinagre (armário de
+    cozinha) + NaHCO3 = garrafa de CO2 (G); frascos sem rótulo = teste de
+    chama; a salinha de cima (porta elétrica) abre com uma pilha.
 """
 import pygame
 
 import config
 from src.entities.interactables import (
-    AcidPuddle, BearTrap, CollectionPoint, LockedDoor, RustedGrate, ToxicCloud,
+    AcidPuddle, BearTrap, CollectionPoint, ElectricDoor, LockedDoor, RustedGrate, ToxicCloud, UnlabeledShelf,
 )
 from src.entities.zombie import Zombie
 from src.systems.chemistry import ItemDatabase
@@ -37,7 +40,7 @@ ROOM_LAYOUT = [
     "#..P...................#......#........#",
     "#......................#......#........#",
     "#.....####.............#......#........#",
-    "#.....####.............#......####.#####",
+    "#.....####.............###.#######.#####",
     "#......................................#",
     "#......................................#",
     "#.............#........#...............#",
@@ -96,7 +99,13 @@ COLLECTION_POINTS = [
     ("produtos_limpeza", (35.5, 11.5)),   # no centro da nuvem de cloro: exige filtro
     ("sucata_metalica", (8.5, 22.5)),     # dentro do cofre (atrás da porta térmica)
     ("bateria", (12.5, 22.5)),
+    ("armario_cozinha", (6.5, 6.5)),       # vinagre: garrafa de CO2 e eletrólito da pilha
+    ("desentupidor", (27.5, 2.5)),        # dentro da salinha da porta elétrica
 ]
+
+# Minigames: frascos sem rótulo (teste de chama) e portas com trava elétrica (pilha).
+UNLABELED_SHELVES = [(20.5, 12.5)]
+ELECTRIC_DOORS = [(26, 5)]
 
 # Barreiras químicas: (centro em tiles, raio px, mols de H2SO4) e (tile, mols de Fe2O3).
 ACID_PUDDLES = [((28.5, 22.5), 80, 2)]
@@ -173,6 +182,10 @@ class TestRoom(GridWorld):
             objects.append(RustedGrate(self.tile_rect(col, row), mols))
         for col, row in LOCKED_DOORS:
             objects.append(LockedDoor(self.tile_rect(col, row)))
+        for x, y in UNLABELED_SHELVES:
+            objects.append(UnlabeledShelf((x * size, y * size)))
+        for col, row in ELECTRIC_DOORS:
+            objects.append(ElectricDoor(self.tile_rect(col, row)))
         return objects
 
     # ------------------------------------------------------------------

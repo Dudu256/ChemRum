@@ -3,6 +3,8 @@
 Etapa 2: armadilha de urso (dano físico) e nuvem tóxica (dano químico).
 Etapa 3: pontos de coleta contextuais, poça de H2SO4 e grade oxidada.
 Etapa 4: porta pesada com fechadura emperrada (minigame térmico).
+Minigames: prateleira de frascos sem rótulo (teste de chama) e porta com
+trava elétrica (pilha improvisada).
 
 Interface comum (usada pelo mundo, pelo jogo e pelo motor de química):
     update(dt, player, acoustics)   lógica por quadro
@@ -11,6 +13,8 @@ Interface comum (usada pelo mundo, pelo jogo e pelo motor de química):
     blocking_rect                   retângulo sólido (ou None)
     movement_factor(point)          multiplicador de velocidade no ponto
 """
+import random
+
 import pygame
 
 import config
@@ -284,6 +288,16 @@ class AcidPuddle(ChemicalBarrier):
         self.base_radius = max(config.TOXIC_CLOUD_MIN_RADIUS, min(config.TOXIC_CLOUD_MAX_RADIUS, radius))
         self.radius = self.base_radius
         self.seed = 1000 + int(pos[0]) * 31 + int(pos[1])
+        self.open_bottle = {}   # titulação: fração que sobrou do frasco de base aberto
+
+    def save_state(self) -> dict:
+        data = super().save_state()
+        data["open_bottle"] = dict(self.open_bottle)
+        return data
+
+    def load_state(self, data: dict) -> None:
+        super().load_state(data)
+        self.open_bottle = dict(data.get("open_bottle", {}))
 
     def _on_partial(self) -> None:
         # Área proporcional ao volume de ácido: raio ∝ √(quantidade restante).
@@ -326,6 +340,29 @@ class RustedGrate(ChemicalBarrier):
         return rect_edge_distance(self.rect, point)
 
 
+class SteelGate(ChemicalBarrier):
+    """Portão de aço reforçado dos setores avançados (GDD §2: reação de termita).
+
+    Ácidos diluídos não o atacam; só a carga de termita (Fe2O3 + 2Al, acesa
+    pelo sinalizador) funde a tranca — com luz intensa e muito barulho.
+    """
+    kind = "steel_gate"
+    label = "Portão de aço reforçado"
+    reaction_time = config.THERMITE_BURN_TIME
+    blocks_vision = True
+
+    def __init__(self, rect: pygame.Rect, amount: float = 1):
+        super().__init__(rect.center, amount)
+        self.rect = pygame.Rect(rect)
+
+    @property
+    def blocking_rect(self):
+        return None if self.state == DONE else self.rect
+
+    def edge_distance(self, point) -> float:
+        return rect_edge_distance(self.rect, point)
+
+
 def rect_edge_distance(rect: pygame.Rect, point) -> float:
     closest_x = min(max(point[0], rect.left), rect.right)
     closest_y = min(max(point[1], rect.top), rect.bottom)
@@ -347,7 +384,8 @@ class LockedDoor(Interactable):
     def __init__(self, rect: pygame.Rect):
         super().__init__(rect.center)
         self.rect = pygame.Rect(rect)
-        self.lock = ThermalLock()
+        # Zona ideal sorteada pela posição: a mesma porta tem a mesma fechadura ao recarregar.
+        self.lock = ThermalLock(seed=self.rect.x * 73856093 ^ self.rect.y * 19349663)
 
     @property
     def is_open(self) -> bool:
@@ -377,3 +415,97 @@ class LockedDoor(Interactable):
 
     def update(self, dt: float, player, acoustics) -> None:
         self.lock.update(dt)
+
+
+# ----------------------------------------------------------------------
+# Minigames: teste de chama e pilha improvisada
+# ----------------------------------------------------------------------
+FLAME_TEST_POOL = ("Na", "K", "Ca", "Sr", "Cu")
+USEFUL_CATIONS = ("Na", "Ca")   # frascos que rendem bicarbonato / carbonato de cálcio
+
+
+class UnlabeledShelf(Interactable):
+    """Prateleira com três frascos de pó branco sem rótulo (teste de chama, exige maçarico).
+
+    O conteúdo é sorteado pela posição (o mesmo ao recarregar) e sempre há
+    pelo menos um frasco útil.
+    """
+    label = "Frascos sem rótulo"
+
+    def __init__(self, pos):
+        super().__init__(pos)
+        self.radius = config.REAGENT_RADIUS
+        self.seed = int(pos[0]) * 92821 + int(pos[1]) * 68917
+        rng = random.Random(self.seed)
+        jars = rng.sample(FLAME_TEST_POOL, 3)
+        if not any(j in USEFUL_CATIONS for j in jars):
+            jars[rng.randrange(3)] = rng.choice(USEFUL_CATIONS)
+        self.jars = jars
+        self.states = [None, None, None]   # None (desconhecido) | "ok" | "lost"
+
+    @property
+    def interactive(self) -> bool:
+        return any(state is None for state in self.states)
+
+    @property
+    def prompt(self) -> str:
+        return f"Analisar: {self.label} (teste de chama)"
+
+    def edge_distance(self, point) -> float:
+        return max(0.0, self.pos.distance_to(point) - self.radius)
+
+    def save_state(self) -> dict:
+        return {"states": list(self.states)}
+
+    def load_state(self, data: dict) -> None:
+        self.states = list(data.get("states", self.states))
+
+
+class ElectricDoor(Interactable):
+    """Porta com trava eletromagnética sem energia: liga com uma pilha improvisada.
+
+    As placas de metal disponíveis e a faixa de tensão da bobina são
+    sorteadas pela posição (sempre com solução usando vinagre).
+    """
+    label = "Porta com trava elétrica"
+    blocks_vision = True
+
+    def __init__(self, rect: pygame.Rect):
+        from src.minigames.battery import CELLS, generate_lock
+        super().__init__(rect.center)
+        self.rect = pygame.Rect(rect)
+        rng = random.Random(self.rect.x * 49157 ^ self.rect.y * 24593)
+        self.plates, self.window = generate_lock(rng)
+        self.cells = [(None, None)] * CELLS
+        self.electrolyte = None
+        self.fuses_blown = 0
+        self.unlocked = False
+
+    @property
+    def is_open(self) -> bool:
+        return self.unlocked
+
+    @property
+    def interactive(self) -> bool:
+        return not self.unlocked
+
+    @property
+    def prompt(self) -> str:
+        return f"Montar pilha: {self.label}"
+
+    @property
+    def blocking_rect(self):
+        return None if self.unlocked else self.rect
+
+    def edge_distance(self, point) -> float:
+        return rect_edge_distance(self.rect, point)
+
+    def save_state(self) -> dict:
+        return {"unlocked": self.unlocked, "cells": [list(c) for c in self.cells], "electrolyte": self.electrolyte,
+                "fuses": self.fuses_blown}
+
+    def load_state(self, data: dict) -> None:
+        self.unlocked = data.get("unlocked", False)
+        self.cells = [tuple(c) for c in data.get("cells", self.cells)]
+        self.electrolyte = data.get("electrolyte")
+        self.fuses_blown = data.get("fuses", 0)

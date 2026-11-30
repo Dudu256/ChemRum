@@ -166,11 +166,31 @@ def build_all():
     save("pickup", envelope(tone(660, 0.16, sweep_to=990), 0.003, 14), 0.5)
     save("ui_click", envelope(highpass(noise(0.04), 0.5), 0.0005, 120), 0.4)
 
-    # Ambiente (loops de 4 s: frequências com número inteiro de ciclos -> emenda sem estalo)
-    wind = lowpass(noise(4.0), 0.03)
-    save("ambient_wind", [x * (0.6 + 0.4 * math.sin(2 * math.pi * i / len(wind))) for i, x in enumerate(wind)], 0.5)
-    hum = mix(tone(60, 4.0), tone(120, 4.0), lowpass(noise(4.0), 0.02), gains=[0.5, 0.25, 0.6])
-    save("ambient_hum", hum, 0.45)
+    # (O fundo musical não é mais um ruído de ambiente: é a trilha de tools/generate_music.py.)
+
+    # Termita: rugido crepitante de metal fundindo (alto: atrai zumbis de longe).
+    roar = lowpass(noise(2.6), 0.12)
+    sizzle = highpass(noise(2.6), 0.45)
+    crack = [0.0] * n_samples(2.6)
+    for _ in range(220):
+        start = rng.randrange(len(crack) - 120)
+        amp = rng.uniform(0.4, 1.0)
+        for k in range(rng.randint(10, 60)):
+            crack[start + k] += amp * rng.uniform(-1, 1) * math.exp(-k / 10)
+    burn = mix(roar, sizzle, crack, gains=[0.9, 0.35, 0.7])
+    save("thermite", [x * min(1.0, i / (0.08 * RATE)) * math.exp(-0.6 * i / RATE) for i, x in enumerate(burn)], 0.9)
+
+    # Minigames: garrafa de CO2 estourando (estalo seco + chiado do gás) e faísca do fusível.
+    pop = mix(envelope(lowpass(noise(0.5), 0.35), 0.0005, 18), envelope(tone(120, 0.3, sweep_to=50), 0.001, 14),
+              envelope(highpass(noise(0.6), 0.5), 0.01, 4), gains=[1.0, 0.8, 0.35])
+    save("bottle_pop", pop, 0.9)
+    zap = [0.0] * n_samples(0.45)
+    for _ in range(60):
+        start = rng.randrange(len(zap) - 300)
+        for k in range(rng.randint(30, 200)):
+            zap[start + k] += rng.uniform(-1, 1) * math.exp(-k / 40)
+    buzz = tone(120, 0.45, "square")
+    save("spark_zap", envelope(mix(zap, buzz, gains=[0.9, 0.25]), 0.001, 5), 0.8)
 
 
 if __name__ == "__main__":

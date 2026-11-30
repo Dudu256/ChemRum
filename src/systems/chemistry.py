@@ -21,7 +21,7 @@ from src.entities.player import DamageType
 
 SYNTHESIS = "synthesis"
 APPLICATION = "application"
-VALID_EFFECTS = {"heal", "armor", "gas_filter"}
+VALID_EFFECTS = {"heal", "armor", "gas_filter", "item"}
 BLANK = "[?]"
 
 _SUBSCRIPT = str.maketrans("0123456789", "₀₁₂₃₄₅₆₇₈₉")
@@ -72,6 +72,14 @@ class ItemDatabase:
     def is_tool(self, item_id: str) -> bool:
         return self.items[item_id].get("tool", False)
 
+    def is_throwable(self, item_id: str) -> bool:
+        """Itens de arremesso (garrafa de CO2): não aparecem na ficha de análise."""
+        return self.items[item_id].get("throwable", False)
+
+    def keep_on_wrong(self, item_id: str) -> bool:
+        """Itens preciosos (ex.: carga de termita) não são gastos numa tentativa errada."""
+        return self.items[item_id].get("keep_on_wrong", False)
+
     def source(self, source_id: str) -> dict:
         return self.sources[source_id]
 
@@ -112,7 +120,8 @@ class Inventory:
 
     def reagents(self):
         """Itens consumíveis (sem utensílios), na ordem de coleta."""
-        return [item_id for item_id in self.counts if not self.items.is_tool(item_id)]
+        return [item_id for item_id in self.counts
+                if not self.items.is_tool(item_id) and not self.items.is_throwable(item_id)]
 
 
 class Notebook:
@@ -148,6 +157,8 @@ class Recipe:
     goal: str = ""
     hint: str = ""
     sound_radius: float = 0.0
+    sound_source: str = "reacao"   # origem do som (define o efeito sonoro/visual)
+    minigame: str = ""             # síntese que passa por um minigame antes de acontecer (ex.: "decapagem")
 
     @classmethod
     def from_dict(cls, data: dict) -> "Recipe":
@@ -161,6 +172,11 @@ class Recipe:
     def components(self) -> frozenset:
         """Tudo o que precisa estar na mistura (reagentes + utensílios)."""
         return frozenset(self.reagents) | frozenset(self.tools)
+
+    def matches(self, chosen: frozenset) -> bool:
+        """A mistura bate com a receita. Utensílios não são consumidos: basta tê-los
+        na mochila, então a mistura pode ou não incluí-los."""
+        return chosen == self.components or (bool(self.tools) and chosen == frozenset(self.reagents))
 
     @property
     def pretty_equation(self) -> str:
@@ -192,6 +208,7 @@ class Mixture:
     equation: str = ""
     damage: float = 0.0
     sound: float = 0.0
+    keep: bool = False   # reação fraca/inútil que não gasta nada (só ensina)
 
 
 @dataclass
@@ -223,7 +240,8 @@ class ChemistryEngine:
         self.recipes = [Recipe.from_dict(d) for d in data["recipes"]]
         self.targets = {kind: TargetInfo.from_dict(kind, d) for kind, d in data["targets"].items()}
         self.mixtures = [
-            Mixture(frozenset(m["reagents"]), m["message"], m.get("equation", ""), m.get("damage", 0.0), m.get("sound", 0.0))
+            Mixture(frozenset(m["reagents"]), m["message"], m.get("equation", ""), m.get("damage", 0.0),
+                    m.get("sound", 0.0), m.get("keep", False))
             for m in data.get("mixtures", [])
         ]
         self._validate()
@@ -254,6 +272,8 @@ class ChemistryEngine:
             else:
                 if not recipe.effect or not set(recipe.effect) <= VALID_EFFECTS:
                     raise ValueError(f"{where}: efeito inválido {recipe.effect}")
+                for item_id in recipe.effect.get("item", {}):
+                    check_item(item_id, where)
                 if not recipe.goal or not recipe.hint:
                     raise ValueError(f"{where}: síntese precisa de 'goal' e 'hint' (caderno)")
         for kind, info in self.targets.items():
@@ -310,7 +330,7 @@ class ChemistryEngine:
         target.consume(mols, recipe)
         discovered = notebook.discover(recipe.id)
         if recipe.sound_radius > 0:
-            acoustics.emit(target.pos, recipe.sound_radius, "reacao")
+            acoustics.emit(target.pos, recipe.sound_radius, recipe.sound_source)
 
         if target.reactive:
             remaining = math.ceil(per_mol * target.amount - 1e-9)
@@ -321,8 +341,12 @@ class ChemistryEngine:
         return Outcome(True, message, recipe.pretty_equation, not target.reactive, recipe, discovered)
 
     def _wrong_application(self, info: TargetInfo, item_id, player, inventory, acoustics, target) -> Outcome:
-        inventory.remove(item_id, 1)  # o erro custa uma dose
         wrong = info.wrong.get(item_id)
+        if self.items.keep_on_wrong(item_id):
+            # Item precioso: o jogador percebe o erro antes de gastá-lo.
+            text = wrong["message"] if wrong else info.default_wrong.format(name=self.items.name(item_id))
+            return Outcome(False, pretty_formula(f"{text} (você guardou o item)"))
+        inventory.remove(item_id, 1)  # o erro custa uma dose
         if wrong is None:
             return Outcome(False, pretty_formula(info.default_wrong.format(name=self.items.name(item_id))), wasted=True)
         if wrong.get("damage"):
@@ -336,7 +360,11 @@ class ChemistryEngine:
     # ------------------------------------------------------------------
     def check_synthesis(self, recipe: Recipe, player, inventory: Inventory) -> ReactionCheck:
         missing = inventory.missing(recipe.reagents)
-        missing.update(inventory.missing({tool: 1 for tool in recipe.tools}))
+        missing_tools = inventory.missing({tool: 1 for tool in recipe.tools})
+        if missing_tools and not missing:
+            names = ", ".join(self.items.name(t) for t in missing_tools)
+            return ReactionCheck(False, f"A reação precisa de um utensílio que você não tem: {names}", missing_tools)
+        missing.update(missing_tools)
         if missing:
             listed = ", ".join(f"{qty}x {self.items.formula(i)}" for i, qty in missing.items())
             return ReactionCheck(False, f"Proporção insuficiente: faltam {listed}", missing)
@@ -353,15 +381,17 @@ class ChemistryEngine:
         if any(inventory.count(i) == 0 for i in chosen):
             return Outcome(False, "A mistura tem itens que você não possui mais.")
 
-        for recipe in self.synthesis_recipes:
-            if recipe.components == chosen:
-                check = self.check_synthesis(recipe, player, inventory)
-                if not check.ok:
-                    return Outcome(False, check.reason)
-                return self._perform_synthesis(recipe, player, inventory, acoustics, notebook)
+        recipe = self.find_synthesis(chosen)
+        if recipe is not None:
+            check = self.check_synthesis(recipe, player, inventory)
+            if not check.ok:
+                return Outcome(False, check.reason)
+            return self.perform_synthesis(recipe, player, inventory, acoustics, notebook)
 
         for mixture in self.mixtures:
             if mixture.reagents == chosen:
+                if mixture.keep:
+                    return Outcome(False, pretty_formula(mixture.message), pretty_formula(mixture.equation))
                 for item_id in chosen:
                     inventory.remove(item_id, 1)
                 if mixture.damage:
@@ -378,7 +408,12 @@ class ChemistryEngine:
                 return Outcome(False, "Há itens sobrando na mistura: eles atrapalham a reação.")
         return Outcome(False, f"Nada útil aconteceu: {self._formula_list(sorted(chosen))} não reagem entre si.")
 
-    def _perform_synthesis(self, recipe: Recipe, player, inventory, acoustics, notebook) -> Outcome:
+    def find_synthesis(self, selection):
+        """Receita de síntese que bate com a mistura (ou None)."""
+        chosen = frozenset(selection)
+        return next((r for r in self.synthesis_recipes if r.matches(chosen)), None)
+
+    def perform_synthesis(self, recipe: Recipe, player, inventory, acoustics, notebook) -> Outcome:
         for item_id, qty in recipe.reagents.items():
             inventory.remove(item_id, qty)
         effects = []
@@ -391,8 +426,11 @@ class ChemistryEngine:
         if recipe.effect.get("gas_filter"):
             player.equip_gas_filter(recipe.effect["gas_filter"])
             effects.append(f"filtro de gás por {recipe.effect['gas_filter']} s")
+        for item_id, qty in recipe.effect.get("item", {}).items():
+            inventory.add(item_id, qty)
+            effects.append(f"+{qty} {self.items.name(item_id)}")
         if recipe.sound_radius > 0:
-            acoustics.emit(player.pos, recipe.sound_radius, "reacao")
+            acoustics.emit(player.pos, recipe.sound_radius, recipe.sound_source)
         discovered = notebook.discover(recipe.id)
         prefix = "Nova reação descoberta! " if discovered else ""
         return Outcome(True, f"{prefix}{recipe.name}: {', '.join(effects)}", recipe.pretty_equation,
